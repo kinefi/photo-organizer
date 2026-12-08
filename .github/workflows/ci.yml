@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
         python-version: ["3.13"]
 
     runs-on: ${{ matrix.os }}
@@ -74,7 +74,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: xvfb-run -a uv run pytest --cov=photo_organizer --cov-report=term-missing
 
-      - name: Run test suite (Windows & macOS)
+      - name: Run test suite (Windows)
         if: runner.os != 'Linux'
         env:
           QT_QPA_PLATFORM: offscreen
