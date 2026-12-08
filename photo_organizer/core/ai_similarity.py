@@ -14,8 +14,8 @@ except ImportError:
 
 class ClipFaissEngine:
     """
-    Opsiyonel CLIP + FAISS anlamsal benzerlik motoru.
-    Kütüphaneler yüklü değilse güvenli şekilde devre dışı kalır.
+    Optional CLIP + FAISS semantic similarity engine.
+    Stays disabled when the libraries are not installed.
     """
 
     def __init__(self, model_name: str = "clip-ViT-B-32"):

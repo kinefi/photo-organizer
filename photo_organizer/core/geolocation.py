@@ -9,7 +9,7 @@ except ImportError:
     RG_AVAILABLE = False
 
 
-# Harici kütüphane kurulmadığında dahi çevrimdışı çalışan yerleşik dünya şehir merkezi kataloğu
+# Built-in world city catalog that works offline without the optional library
 BUILTIN_CITIES: list[tuple[str, str, float, float]] = [
     ("Turkey", "Istanbul", 41.0082, 28.9784),
     ("Turkey", "Ankara", 39.9334, 32.8597),
@@ -60,7 +60,7 @@ BUILTIN_CITIES: list[tuple[str, str, float, float]] = [
 
 
 def _sanitize_location_token(value: str, fallback: str) -> str:
-    cleaned = re.sub(r"[^\w\-. ]+", "", value).strip()
+    cleaned = re.sub(r"[^\w\-. ]+", "", value).strip(" .")
     return re.sub(r"\s+", "_", cleaned) or fallback
 
 
@@ -78,7 +78,7 @@ def _dms_to_decimal(dms_tuple, ref: str) -> float | None:
 
 
 def parse_exif_gps_ifd(gps_ifd: dict) -> tuple[float | None, float | None]:
-    """PIL GPS IFD sözlüğünden ondalık enlem (latitude) ve boylam (longitude) döndürür."""
+    """Return decimal latitude and longitude from a PIL GPS IFD dictionary."""
     if not gps_ifd:
         return None, None
     lat_val = gps_ifd.get(2)
@@ -110,8 +110,8 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 def reverse_geocode_offline(lat: float | None, lon: float | None) -> tuple[str, str]:
     """
-    Enlem/boylam bilgisini tamamen çevrimdışı olarak (Ülke, Şehir) ikilisine dönüştürür.
-    Öncelik: reverse_geocoder paketi -> yerleşik Haversine şehir kataloğu (150 km yarıçap).
+    Resolve coordinates to (country, city) completely offline.
+    Order: reverse_geocoder, then the built-in Haversine city catalog (150 km radius).
     """
     if lat is None or lon is None:
         return "UnknownCountry", "UnknownCity"
@@ -141,7 +141,7 @@ def reverse_geocode_offline(lat: float | None, lon: float | None) -> tuple[str, 
 
 
 def cluster_geotagged_records(records: list[dict], radius_km: float = 75.0) -> list[dict]:
-    """GPS koordinatlarına göre fotoğrafları basit çevrimdışı kümelere ayırır."""
+    """Split photos into simple offline clusters by GPS coordinates."""
     clusters: list[dict] = []
 
     for record in records:

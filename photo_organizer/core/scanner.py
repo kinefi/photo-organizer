@@ -13,16 +13,19 @@ from photo_organizer.core.hasher import (
     compute_hashes,
     extract_image_features,
 )
+from photo_organizer.core.hooks import HookManager
+from photo_organizer.core.xmp_sidecar import read_xmp_sidecar
 from photo_organizer.utils.win_paths import from_extended_path, to_extended_path
 
 
 class PhotoScanner:
     """
-    Klasör tarama, SQLite önbellekleme, kesin kopya, bulanıklık ve benzerlik analizi orkestratörü.
+    Orchestrates folder scanning, SQLite caching, exact-duplicate, blur and similarity analysis.
     """
 
-    def __init__(self, db: CacheDatabase):
+    def __init__(self, db: CacheDatabase, hooks: HookManager | None = None):
         self.db = db
+        self.hooks = hooks or HookManager()
         self.ai_engine = ClipFaissEngine()
         self._cancel_requested = False
 
@@ -44,7 +47,7 @@ class PhotoScanner:
                             ext = Path(entry.name).suffix.lower()
                             if ext in SUPPORTED_EXTENSIONS:
                                 yield entry
-            except PermissionError:
+            except OSError:
                 continue
 
     def scan_folder(
@@ -62,17 +65,22 @@ class PhotoScanner:
 
         size_groups = defaultdict(list)
         all_records = {}
+        skipped = []
 
         for idx, entry in enumerate(entries, start=1):
             if self._cancel_requested:
                 return {"cancelled": True}
 
-            stat = entry.stat()
+            try:
+                stat = entry.stat()
+            except OSError as e:
+                skipped.append(f"{entry.name}: {e}")
+                continue
             clean_path = from_extended_path(entry.path)
             ext_path = entry.path
 
             if progress_cb and (idx % 10 == 0 or idx == total):
-                progress_cb(idx, total, f"İndeksleniyor: {Path(clean_path).name}")
+                progress_cb(idx, total, f"Indexing: {Path(clean_path).name}")
 
             cached = self.db.get_cached_file(clean_path, stat.st_size, stat.st_mtime)
             if (
@@ -82,6 +90,7 @@ class PhotoScanner:
                 and cached.get("country") is not None
             ):
                 record = cached
+                self._refresh_xmp(record, ext_path)
             else:
                 feats = extract_image_features(ext_path)
                 self.db.upsert_file(
@@ -123,7 +132,13 @@ class PhotoScanner:
                 p_hash = r.get("partial_hash")
                 f_hash = r.get("full_hash")
                 if not p_hash or not f_hash:
-                    p_hash, f_hash = compute_hashes(to_extended_path(r["path"]))
+                    if self._cancel_requested:
+                        return {"cancelled": True}
+                    try:
+                        p_hash, f_hash = compute_hashes(to_extended_path(r["path"]))
+                    except OSError as e:
+                        skipped.append(f"{r['path']}: {e}")
+                        continue
                     self.db.upsert_file(
                         path=r["path"],
                         size=r["size"],
@@ -152,9 +167,9 @@ class PhotoScanner:
             ai_items = []
             for idx, r in enumerate(representative_records, start=1):
                 if progress_cb and idx % 5 == 0:
-                    progress_cb(
-                        idx, len(representative_records), "AI CLIP vektörleri hesaplanıyor..."
-                    )
+                    progress_cb(idx, len(representative_records), "Computing AI CLIP embeddings...")
+                if self._cancel_requested:
+                    return {"cancelled": True}
                 emb_blob = r.get("clip_embedding")
                 if emb_blob:
                     emb = np.frombuffer(emb_blob, dtype=np.float32)
@@ -185,6 +200,8 @@ class PhotoScanner:
 
             visited = set()
             for i in range(len(hash_items)):
+                if self._cancel_requested:
+                    return {"cancelled": True}
                 if i in visited:
                     continue
                 base_rec, base_d, base_p = hash_items[i]
@@ -207,11 +224,30 @@ class PhotoScanner:
         ]
         blurry_records.sort(key=lambda r: r.get("blur_score") or 0.0)
 
-        return {
+        result = {
             "cancelled": False,
+            "skipped": skipped,
             "total_scanned": total,
             "all_records": list(all_records.values()),
             "exact_duplicates": list(exact_groups.values()),
             "similar_groups": similar_groups,
             "blurry_records": blurry_records,
         }
+        if self._cancel_requested:
+            return {"cancelled": True}
+        result["plugin_messages"], result["plugin_errors"] = self.hooks.run(folder, result)
+        return result
+
+    def _refresh_xmp(self, record: dict, path: str) -> None:
+        """Sidecars can change without the image changing, so never trust the cache for them."""
+        meta = read_xmp_sidecar(path)
+        current = {
+            "xmp_rating": meta["rating"],
+            "xmp_label": meta["label"],
+            "xmp_tags": ",".join(meta["tags"]),
+        }
+        if any(record.get(key) != value for key, value in current.items()):
+            record.update(current)
+            self.db.upsert_file(
+                path=record["path"], size=record["size"], mtime=record["mtime"], **current
+            )

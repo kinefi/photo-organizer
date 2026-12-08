@@ -1,17 +1,24 @@
 import os
+import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 from photo_organizer.core.database import CacheDatabase
-from photo_organizer.core.xmp_sidecar import get_xmp_sidecar_path
+from photo_organizer.core.fileops import (
+    TargetPlanner,
+    group_by_stem,
+    is_free,
+    sanitize_filename,
+    transfer,
+)
 from photo_organizer.utils.win_paths import to_extended_path
 
 
 class BatchRenamer:
     """
-    EXIF tarihine, konumuna veya özel şablona göre çakışmasız yeniden adlandırma motoru.
-    Varsa eşleşen .xmp yan dosyalarını da otomatik olarak taşır ve Undo ile geri alır.
+    Collision-free renaming by EXIF date, location or a custom pattern.
+    Matching .xmp sidecars move with their photos and are restored by Undo.
     """
 
     def __init__(self, db: CacheDatabase):
@@ -24,53 +31,44 @@ class BatchRenamer:
         prefix: str = "IMG",
         seq_digits: int = 3,
     ) -> list[tuple[str, str]]:
-        reserved_paths = set()
-        plan = []
-
-        sorted_recs = sorted(
-            records,
-            key=lambda r: (
-                r.get("exif_date")
-                or datetime.fromtimestamp(r["mtime"]).strftime("%Y-%m-%d_%H-%M-%S"),
-                r["path"],
-            ),
-        )
-
-        for idx, rec in enumerate(sorted_recs, start=1):
-            old_path = Path(rec["path"])
-            parent = old_path.parent
-            ext = old_path.suffix.lower()
-
-            date_str = rec.get("exif_date") or datetime.fromtimestamp(rec["mtime"]).strftime(
+        def _date(rec: dict) -> str:
+            return rec.get("exif_date") or datetime.fromtimestamp(rec["mtime"]).strftime(
                 "%Y-%m-%d_%H-%M-%S"
             )
-            cam_str = rec.get("camera_model") or "Camera"
-            country_str = rec.get("country") or "UnknownCountry"
-            city_str = rec.get("city") or "UnknownCity"
-            seq_str = str(idx).zfill(seq_digits)
+
+        planner = TargetPlanner()
+        plan = []
+
+        # Same-named pairs such as RAW+JPG get the same new name so a shared .xmp stays valid.
+        groups = group_by_stem(records)
+        for members in groups:
+            members.sort(key=lambda r: (not r.get("exif_date"), r["path"]))
+        groups.sort(key=lambda m: (_date(m[0]), m[0]["path"]))
+
+        for idx, members in enumerate(groups, start=1):
+            rec = members[0]
+            sources = [Path(r["path"]) for r in members]
 
             base_name = (
-                pattern.replace("{date}", date_str)
+                pattern.replace("{date}", _date(rec))
                 .replace("{prefix}", prefix)
-                .replace("{seq}", seq_str)
-                .replace("{orig}", old_path.stem)
-                .replace("{camera}", cam_str)
-                .replace("{country}", country_str)
-                .replace("{city}", city_str)
+                .replace("{seq}", str(idx).zfill(seq_digits))
+                .replace("{orig}", sources[0].stem)
+                .replace("{camera}", rec.get("camera_model") or "Camera")
+                .replace("{country}", rec.get("country") or "UnknownCountry")
+                .replace("{city}", rec.get("city") or "UnknownCity")
             )
 
-            candidate = parent / f"{base_name}{ext}"
-            counter = 1
-            while str(candidate).lower() != str(old_path).lower() and (
-                str(candidate).lower() in reserved_paths
-                or os.path.exists(to_extended_path(candidate))
-            ):
-                candidate = parent / f"{base_name}_{str(counter).zfill(seq_digits)}{ext}"
-                counter += 1
-
-            reserved_paths.add(str(candidate).lower())
-            if str(candidate) != str(old_path):
-                plan.append((str(old_path), str(candidate)))
+            targets = planner.place(
+                sources,
+                [p.parent for p in sources],
+                sanitize_filename(base_name),
+                [p.suffix.lower() for p in sources],
+                seq_digits,
+            )
+            plan.extend(
+                (str(s), str(t)) for s, t in zip(sources, targets, strict=True) if str(s) != str(t)
+            )
 
         return plan
 
@@ -80,14 +78,7 @@ class BatchRenamer:
 
         for old_p, new_p in plan:
             try:
-                os.rename(to_extended_path(old_p), to_extended_path(new_p))
-                completed.append((old_p, new_p))
-
-                old_xmp = get_xmp_sidecar_path(old_p)
-                if os.path.exists(to_extended_path(old_xmp)):
-                    new_xmp = get_xmp_sidecar_path(new_p)
-                    os.rename(to_extended_path(old_xmp), to_extended_path(new_xmp))
-                    completed.append((str(old_xmp), str(new_xmp)))
+                transfer(old_p, new_p, "rename", completed)
             except Exception as e:
                 errors.append(f"{Path(old_p).name} -> {e}")
 
@@ -100,24 +91,39 @@ class BatchRenamer:
     def undo_last_batch(self) -> tuple[int, list[str]]:
         popped = self.db.pop_last_file_batch()
         if not popped:
-            return 0, ["Geri alınacak bir işlem geçmişi bulunamadı."]
+            return 0, ["There is no operation to undo."]
 
         action_type, last_ops = popped
         reverted = 0
         errors = []
+        retry = []
 
-        for src_p, dst_p in reversed(last_ops):
+        for op in reversed(last_ops):
+            src_p, dst_p = Path(op[0]), Path(op[1])
+            kind = op[2] if len(op) > 2 else action_type
+            if not os.path.exists(to_extended_path(dst_p)):
+                errors.append(f"{dst_p.name} -> file is no longer there")
+                continue
             try:
-                if action_type == "copy":
-                    if os.path.exists(to_extended_path(dst_p)):
-                        os.remove(to_extended_path(dst_p))
-                        reverted += 1
+                if kind == "copy":
+                    # If the source is gone, the copy is the only one left; keep it.
+                    if not os.path.exists(to_extended_path(src_p)):
+                        raise FileNotFoundError(f"source is missing, copy kept: {src_p}")
+                    os.remove(to_extended_path(dst_p))
                 else:
-                    if os.path.exists(to_extended_path(dst_p)):
-                        os.makedirs(to_extended_path(Path(src_p).parent), exist_ok=True)
-                        os.rename(to_extended_path(dst_p), to_extended_path(src_p))
-                        reverted += 1
+                    if not is_free(dst_p, src_p):
+                        raise FileExistsError(
+                            f"another file exists at the original location: {src_p}"
+                        )
+                    os.makedirs(to_extended_path(src_p.parent), exist_ok=True)
+                    action = shutil.copy2 if kind == "merge" else shutil.move
+                    action(to_extended_path(dst_p), to_extended_path(src_p))
+                reverted += 1
             except Exception as e:
-                errors.append(f"{Path(dst_p).name} -> {e}")
+                errors.append(f"{dst_p.name} -> {e}")
+                retry.append(op)
+
+        if retry:
+            self.db.save_file_batch(str(uuid.uuid4()), action_type, retry[::-1])
 
         return reverted, errors

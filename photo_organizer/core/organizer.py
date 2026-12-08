@@ -1,11 +1,10 @@
 import os
-import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 from photo_organizer.core.database import CacheDatabase
-from photo_organizer.core.xmp_sidecar import get_xmp_sidecar_path
+from photo_organizer.core.fileops import TargetPlanner, group_by_stem, transfer
 from photo_organizer.utils.win_paths import to_extended_path
 
 FOLDER_SCHEMES = {
@@ -21,8 +20,8 @@ FOLDER_SCHEMES = {
 
 class DirectoryOrganizer:
     """
-    Fotoğrafları EXIF tarihine, GPS konumuna ({country}/{city}) ve kamera/format
-    bilgisine göre klasör ağacına taşıyan veya kopyalayan düzenleyici.
+    Moves or copies photos into a folder tree based on EXIF date, GPS location
+    ({country}/{city}) and camera/format.
     """
 
     def __init__(self, db: CacheDatabase):
@@ -35,45 +34,35 @@ class DirectoryOrganizer:
         scheme_template: str = "{year}/{month}",
     ) -> list[tuple[str, str]]:
         root_path = Path(target_root).resolve()
-        reserved = set()
+        planner = TargetPlanner()
         plan = []
 
-        for rec in records:
-            old_path = Path(rec["path"])
+        for members in group_by_stem(records):
+            members.sort(key=lambda r: (not r.get("exif_date"), r["path"]))
+            rec = members[0]
             date_str = rec.get("exif_date") or datetime.fromtimestamp(rec["mtime"]).strftime(
                 "%Y-%m-%d_%H-%M-%S"
             )
-            year = date_str[0:4]
-            month = date_str[5:7]
-            day = date_str[8:10]
-            camera = rec.get("camera_model") or "UnknownCamera"
-            country = rec.get("country") or "UnknownCountry"
-            city = rec.get("city") or "UnknownCity"
-            media_type = "RAW" if rec.get("is_raw") else "Standard"
+            sources = [Path(r["path"]) for r in members]
+            dest_dirs = []
+            for member in members:
+                rel_folder = (
+                    scheme_template.replace("{year}", date_str[0:4])
+                    .replace("{month}", date_str[5:7])
+                    .replace("{day}", date_str[8:10])
+                    .replace("{camera}", rec.get("camera_model") or "UnknownCamera")
+                    .replace("{country}", rec.get("country") or "UnknownCountry")
+                    .replace("{city}", rec.get("city") or "UnknownCity")
+                    .replace("{type}", "RAW" if member.get("is_raw") else "Standard")
+                )
+                dest_dirs.append(root_path / Path(rel_folder))
 
-            rel_folder = (
-                scheme_template.replace("{year}", year)
-                .replace("{month}", month)
-                .replace("{day}", day)
-                .replace("{camera}", camera)
-                .replace("{country}", country)
-                .replace("{city}", city)
-                .replace("{type}", media_type)
+            targets = planner.place(
+                sources, dest_dirs, sources[0].stem, [p.suffix for p in sources]
             )
-
-            dest_dir = root_path / Path(rel_folder)
-            candidate = dest_dir / old_path.name
-            counter = 1
-
-            while str(candidate).lower() != str(old_path).lower() and (
-                str(candidate).lower() in reserved or os.path.exists(to_extended_path(candidate))
-            ):
-                candidate = dest_dir / f"{old_path.stem}_{counter:03d}{old_path.suffix}"
-                counter += 1
-
-            reserved.add(str(candidate).lower())
-            if str(candidate) != str(old_path):
-                plan.append((str(old_path), str(candidate)))
+            plan.extend(
+                (str(s), str(t)) for s, t in zip(sources, targets, strict=True) if str(s) != str(t)
+            )
 
         return plan
 
@@ -89,23 +78,10 @@ class DirectoryOrganizer:
 
         for src_p, dst_p in plan:
             try:
-                dst_dir = Path(dst_p).parent
-                os.makedirs(to_extended_path(dst_dir), exist_ok=True)
-                if mode == "copy":
-                    shutil.copy2(to_extended_path(src_p), to_extended_path(dst_p))
-                else:
+                os.makedirs(to_extended_path(Path(dst_p).parent), exist_ok=True)
+                if mode != "copy":
                     source_dirs.add(Path(src_p).parent)
-                    shutil.move(to_extended_path(src_p), to_extended_path(dst_p))
-                completed.append((src_p, dst_p))
-
-                src_xmp = get_xmp_sidecar_path(src_p)
-                if os.path.exists(to_extended_path(src_xmp)):
-                    dst_xmp = get_xmp_sidecar_path(dst_p)
-                    if mode == "copy":
-                        shutil.copy2(to_extended_path(src_xmp), to_extended_path(dst_xmp))
-                    else:
-                        shutil.move(to_extended_path(src_xmp), to_extended_path(dst_xmp))
-                    completed.append((str(src_xmp), str(dst_xmp)))
+                transfer(src_p, dst_p, mode, completed)
             except Exception as e:
                 errors.append(f"{Path(src_p).name} -> {e}")
 

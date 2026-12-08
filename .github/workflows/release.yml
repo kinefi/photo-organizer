@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Linux Qt system libraries
         if: runner.os == 'Linux'
@@ -41,15 +41,15 @@ jobs:
             libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
-      - name: Set up Python 3.11
-        run: uv python install 3.11
+      - name: Set up Python 3.13
+        run: uv python install 3.13
 
       - name: Install project and PyInstaller
-        run: uv sync --extra build
+        run: uv sync --locked --extra build --python 3.13
 
       - name: Build single-file executable
         run: uv run pyinstaller --noconfirm --onefile --windowed --name "photoorganizer" photo_organizer/main.py
@@ -64,7 +64,7 @@ jobs:
         run: tar -czvf "dist/${{ matrix.asset_name }}" -C dist "${{ matrix.bin_name }}"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset_name }}
           path: dist/${{ matrix.asset_name }}
@@ -76,21 +76,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
       - name: Build Python wheel & sdist
-        run: |
-          pip install build
-          python -m build --outdir release-assets
+        run: uv build --python 3.13 --out-dir release-assets
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           draft: false

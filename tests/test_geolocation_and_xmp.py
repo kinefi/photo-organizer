@@ -85,7 +85,7 @@ def test_xmp_sidecar_write_read_and_move_with_organizer(temp_db: CacheDatabase, 
     assert parsed["label"] == "Green"
     assert parsed["tags"] == ["Vienna", "GoldenHour"]
 
-    # Organizer taşıma işleminde .xmp yan dosyasını da birlikte taşımalı
+    # The organizer must move the .xmp sidecar together with the photo
     target_root = tmp_path / "organized"
     records = [
         {
@@ -104,7 +104,7 @@ def test_xmp_sidecar_write_read_and_move_with_organizer(temp_db: CacheDatabase, 
     )
     moved, errors = organizer.execute_plan(plan, mode="move", remove_empty_dirs=True)
     assert errors == []
-    assert moved == 2  # Hem .CR2 hem .xmp taşındı
+    assert moved == 2  # Both .CR2 and .xmp moved
 
     dest_raw = target_root / "2026" / "Austria" / "Vienna" / "IMG_9001.CR2"
     dest_xmp = get_xmp_sidecar_path(dest_raw)

@@ -42,8 +42,8 @@ def is_raw_file(filepath: str | Path) -> bool:
 
 def extract_raw_metadata(filepath: str) -> dict:
     """
-    RAW dosyalarından EXIF tarihi, kamera modeli ve GPS koordinatlarını çıkarır.
-    Öncelik sırası: PyExifTool -> gömülü JPEG / ikili başlık taraması.
+    Extract EXIF date, camera model and GPS coordinates from RAW files.
+    Order: PyExifTool, then a binary header scan.
     """
     meta = {
         "exif_date": None,
@@ -101,7 +101,7 @@ def extract_raw_metadata(filepath: str) -> dict:
 
 def open_raw_preview_image(filepath: str) -> Image.Image | None:
     """
-    RAW dosyasından hızlı gömülü önizleme (JPEG thumb) veya demosaic PIL Image döndürür.
+    Return the embedded JPEG preview or a demosaiced PIL image of a RAW file.
     """
     if RAWPY_AVAILABLE:
         try:
@@ -134,5 +134,5 @@ def open_raw_preview_image(filepath: str) -> Image.Image | None:
 
 
 def _sanitize_model(model: str) -> str:
-    cleaned = re.sub(r"[^\w\-. ]+", "", model).strip()
+    cleaned = re.sub(r"[^\w\-. ]+", "", model).strip(" .")
     return re.sub(r"\s+", "_", cleaned) or "UnknownCamera"

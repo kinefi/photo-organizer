@@ -7,8 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Planned
-- Plugin API for custom post-scan hooks.
+## [0.5.0] - 2026-12-08
+
+### Added
+- **Plugin API for custom post-scan hooks (`photo_organizer/core/hooks.py`):** hooks load from the user `plugins` folder or the `photo_organizer.post_scan` entry-point group; failures are isolated from the scan.
+
+### Changed
+- **Breaking:** Python 3.13 or newer is now required; CI tests Python 3.13 only.
+- The user interface, messages and code comments are now in English.
+- The application is named **PhotoOrganizer** everywhere.
+- New installations keep the SQLite cache in the application data directory. An existing `photo_cache.db` in the working directory is still used.
+- The cache is rebuilt once on first launch to discard incorrect entries; undo history is kept.
+- RAW+JPG pairs with the same name now get the same new name when renamed or organized.
+- GitHub Actions updated to their latest releases; Dependabot now tracks `uv.lock`.
+
+### Fixed
+- The application failed to start because `QPointF` was imported from the wrong Qt module.
+- Renaming or organizing could silently overwrite photos or `.xmp` sidecars.
+- Writing XMP metadata discarded all other sidecar content, such as Lightroom or Darktable edits.
+- Tagging reset ratings and labels, and rejecting blurry photos replaced existing tags.
+- Modified files kept stale hashes and could be reported as exact duplicates.
+- The capture date was read from the file's modification tag instead of `DateTimeOriginal`.
+- Darktable-style `name.ext.xmp` sidecars were ignored.
+- Undo failed across drives and lost history for steps it could not revert.
+- "Refresh Map Clusters" raised an error.
+- Trashed, moved or renamed files stayed in the result lists.
+- A single unreadable file could abort the whole scan.
+- SQLite connections were never closed.
+- A test fixture drew invalid rectangles and failed on current Pillow.
 
 ## [0.4.0] - 2026-12-08
 

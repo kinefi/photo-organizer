@@ -39,7 +39,7 @@ SUPPORTED_EXTENSIONS = STANDARD_EXTENSIONS | RAW_EXTENSIONS
 
 
 def compute_hashes(filepath: str, chunk_size: int = 4096) -> tuple[str, str]:
-    """İlk 4KB kısmi BLAKE2b ve tam dosya BLAKE2b hash değerlerini döndürür."""
+    """Return the BLAKE2b hashes of the first 4 KB and of the whole file."""
     h_partial = hashlib.blake2b(digest_size=16)
     h_full = hashlib.blake2b(digest_size=16)
 
@@ -56,8 +56,8 @@ def compute_hashes(filepath: str, chunk_size: int = 4096) -> tuple[str, str]:
 
 def extract_image_features(filepath: str) -> dict:
     """
-    Standart ve RAW görsellerden EXIF tarihi, kamera modeli, GPS konum (Ülke/Şehir),
-    XMP sidecar verisi, çözünürlük, Laplacian netlik skoru, dHash ve pHash çıkarır.
+    Extract EXIF date, camera model, GPS location (country/city), XMP sidecar data,
+    resolution, Laplacian sharpness, dHash and pHash from standard and RAW images.
     """
     raw_flag = is_raw_file(filepath)
     xmp_meta = read_xmp_sidecar(filepath)
@@ -107,7 +107,12 @@ def extract_image_features(filepath: str) -> dict:
 
             exif_data = img.getexif()
             if exif_data:
-                raw_date = exif_data.get(36867) or exif_data.get(306)
+                # DateTimeOriginal normally lives in the Exif sub-IFD (0x8769).
+                raw_date = (
+                    exif_data.get_ifd(0x8769).get(36867)
+                    or exif_data.get(36867)
+                    or exif_data.get(306)
+                )
                 if raw_date and isinstance(raw_date, str):
                     cleaned = raw_date.strip().replace("\x00", "")
                     try:
@@ -131,6 +136,7 @@ def extract_image_features(filepath: str) -> dict:
                     pass
 
             transposed = ImageOps.exif_transpose(img)
+            result["width"], result["height"] = transposed.size
             result["dhash"] = str(imagehash.dhash(transposed, hash_size=8))
             result["phash"] = str(imagehash.phash(transposed, hash_size=8))
             result["blur_score"] = compute_sharpness_score(transposed)

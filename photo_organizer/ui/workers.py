@@ -5,12 +5,12 @@ from photo_organizer.core.scanner import PhotoScanner
 
 class WorkerSignals(QObject):
     progress = Signal(int, int, str)
-    finished = Signal(dict)
+    finished = Signal(object)
     error = Signal(str)
 
 
 class ScanWorker(QRunnable):
-    """Arayüzü dondurmadan arka planda tarama yapan QRunnable işçisi."""
+    """QRunnable that scans in the background without freezing the UI."""
 
     def __init__(
         self,

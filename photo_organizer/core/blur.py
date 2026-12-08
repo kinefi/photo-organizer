@@ -5,8 +5,8 @@ from scipy.ndimage import laplace
 
 def compute_sharpness_score(img: Image.Image, analysis_size: int = 512) -> float:
     """
-    Laplacian varyansı ile görsel netlik (keskinlik) skoru hesaplar.
-    Yüksek değer = daha net/keskin fotoğraf; düşük değer (< 45) = bulanık/odak dışı.
+    Compute a sharpness score from the Laplacian variance.
+    Higher means sharper; below 45 usually means blurry or out of focus.
     """
     try:
         gray = img.convert("L")

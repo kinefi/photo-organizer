@@ -18,7 +18,7 @@ def sample_photo_dir(tmp_path: Path) -> Path:
 
     base = Image.new("RGB", (400, 400), color=(25, 45, 90))
     draw = ImageDraw.Draw(base)
-    for step in range(20, 380, 30):
+    for step in range(20, 200, 30):
         draw.rectangle([step, step, 400 - step, 400 - step], outline=(240, 200, 40), width=3)
     draw.line([(0, 0), (400, 400)], fill=(255, 255, 255), width=4)
 

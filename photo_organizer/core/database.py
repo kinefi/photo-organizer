@@ -1,23 +1,34 @@
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 
+# Bump when derived data in the cache becomes invalid.
+CACHE_VERSION = 1
+
 
 class CacheDatabase:
-    """Hash, EXIF, GPS konum, XMP yan dosya, bulanıklık ve dosya işlem geçmişini saklayan SQLite yöneticisi."""
+    """SQLite store for hashes, EXIF, GPS, XMP, blur scores and file operation history."""
 
     def __init__(self, db_path: str | Path = "photo_cache.db"):
         self.db_path = str(db_path)
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Commit or roll back, and always close the connection."""
         conn = sqlite3.connect(self.db_path, timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=NORMAL;")
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_db(self) -> None:
         with self._connect() as conn:
@@ -76,6 +87,11 @@ class CacheDatabase:
             for col_name, col_type in migrations.items():
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE files ADD COLUMN {col_name} {col_type};")
+            if conn.execute("PRAGMA user_version").fetchone()[0] < CACHE_VERSION:
+                # 0.4.0 and earlier may have cached stale hashes and wrong EXIF dates.
+                # The undo history (file_batches) is kept.
+                conn.execute("DELETE FROM files")
+                conn.execute(f"PRAGMA user_version = {CACHE_VERSION}")
 
     def get_cached_file(self, path: str, size: int, mtime: float) -> dict | None:
         with self._connect() as conn:
@@ -113,6 +129,11 @@ class CacheDatabase:
             clip_embedding.astype(np.float32).tobytes() if clip_embedding is not None else None
         )
         with self._connect() as conn:
+            # A changed file must not inherit old hash, embedding or GPS values.
+            conn.execute(
+                "DELETE FROM files WHERE path = ? AND (size != ? OR ABS(mtime - ?) >= 0.001)",
+                (path, size, mtime),
+            )
             conn.execute(
                 """
                 INSERT INTO files (
