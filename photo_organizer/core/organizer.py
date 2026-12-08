@@ -66,8 +66,7 @@ class DirectoryOrganizer:
             counter = 1
 
             while str(candidate).lower() != str(old_path).lower() and (
-                str(candidate).lower() in reserved
-                or os.path.exists(to_extended_path(candidate))
+                str(candidate).lower() in reserved or os.path.exists(to_extended_path(candidate))
             ):
                 candidate = dest_dir / f"{old_path.stem}_{counter:03d}{old_path.suffix}"
                 counter += 1

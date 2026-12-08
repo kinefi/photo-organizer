@@ -17,6 +17,7 @@ Repository: [https://github.com/kinefi/photo-organizer](https://github.com/kinef
 - Optionally enable AI semantic similarity using `CLIP` (`clip-ViT-B-32`) embeddings and `FAISS` vector indexing.
 - Measure image sharpness via Laplacian variance (`blur_score`) and automatically keep the sharpest, highest-resolution shot in burst groups.
 - Extract EXIF GPS coordinates and resolve them completely offline into `{country}` and `{city}` tokens for folder trees (`{year}/{country}/{city}`) and file renaming.
+- View geotagged photos on an offline, built-in world map and adjust photo clusters by a configurable distance radius.
 - Read and write non-destructive Adobe Lightroom / Darktable compatible **`.xmp` sidecar** files (star ratings, reject flags, color labels, and `dc:subject` tags) without altering original image or RAW files.
 - Index and preview camera **RAW** formats (`.cr2`, `.cr3`, `.nef`, `.arw`, `.dng`, `.orf`, `.rw2`, `.raf`, `.pef`, `.srw`) via `ExifTool` / `rawpy` or built-in binary TIFF/EXIF header fallback.
 - Organize photos into chronological or geographic directory trees in **Move** or **Copy** mode with dry-run preview, companion `.xmp` synchronization, and multi-step **Undo**.

@@ -1,6 +1,5 @@
-from pathlib import Path
-from typing import Optional
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 from photo_organizer.utils.win_paths import to_extended_path
 
@@ -59,9 +58,9 @@ def read_xmp_sidecar(photo_path: str | Path) -> dict:
 
 def write_xmp_sidecar(
     photo_path: str | Path,
-    rating: Optional[int] = None,
-    label: Optional[str] = None,
-    tags: Optional[list[str]] = None,
+    rating: int | None = None,
+    label: str | None = None,
+    tags: list[str] | None = None,
 ) -> Path:
     """
     Orijinal görsel/RAW dosyasına dokunmadan tahribatsız XMP sidecar (.xmp) dosyası yazar/günceller.

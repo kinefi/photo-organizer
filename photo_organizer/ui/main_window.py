@@ -1,8 +1,18 @@
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QThreadPool
-from PySide6.QtGui import QImage, QImageReader, QPixmap
+from PySide6.QtCore import QSize, Qt, QThreadPool, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QImage,
+    QImageReader,
+    QPainter,
+    QPen,
+    QPixmap,
+    QPointF,
+    QPolygonF,
+)
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -32,6 +42,7 @@ from send2trash import send2trash
 
 from photo_organizer.core.ai_similarity import AI_AVAILABLE
 from photo_organizer.core.database import CacheDatabase
+from photo_organizer.core.geolocation import cluster_geotagged_records
 from photo_organizer.core.organizer import FOLDER_SCHEMES, DirectoryOrganizer
 from photo_organizer.core.raw_support import is_raw_file, open_raw_preview_image
 from photo_organizer.core.renamer import BatchRenamer
@@ -101,11 +112,139 @@ def load_pixmap_safe(filepath: str, max_size: int = 340) -> QPixmap:
     return QPixmap.fromImage(image) if not image.isNull() else QPixmap()
 
 
+class OfflineMapWidget(QWidget):
+    clusterSelected = Signal(list)
+
+    CONTINENTS = [
+        [
+            (-168, 72),
+            (-140, 62),
+            (-125, 52),
+            (-128, 38),
+            (-112, 24),
+            (-82, 24),
+            (-75, 38),
+            (-58, 48),
+            (-82, 58),
+            (-105, 68),
+            (-140, 70),
+        ],
+        [(-82, 12), (-70, 8), (-50, -5), (-35, -20), (-52, -55), (-68, -42), (-72, -20), (-82, 0)],
+        [
+            (-18, 36),
+            (-5, 38),
+            (10, 36),
+            (32, 31),
+            (52, 12),
+            (42, -12),
+            (32, -34),
+            (18, -35),
+            (8, -20),
+            (-15, 12),
+        ],
+        [
+            (-10, 36),
+            (5, 55),
+            (30, 71),
+            (55, 70),
+            (90, 74),
+            (140, 58),
+            (160, 42),
+            (145, 20),
+            (118, 20),
+            (102, 8),
+            (78, 8),
+            (52, 28),
+            (30, 38),
+            (12, 36),
+        ],
+        [(112, -10), (130, -12), (153, -25), (146, -38), (130, -34), (114, -22)],
+        [(-52, 82), (-25, 82), (-18, 60), (-44, 58)],
+    ]
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(330)
+        self.clusters: list[dict] = []
+        self.marker_positions: list[tuple[float, float, dict]] = []
+        self.radius_km = 75.0
+        self._records: list[dict] = []
+
+    def set_records(self, records: list[dict], radius_km: float) -> None:
+        self._records = records
+        self.radius_km = radius_km
+        self.clusters = cluster_geotagged_records(records, radius_km)
+        self.update()
+
+    def project(self, lat: float, lon: float) -> tuple[float, float]:
+        width = max(self.width(), 1)
+        height = max(self.height(), 1)
+        x = (lon + 180.0) / 360.0 * width
+        y = (90.0 - lat) / 180.0 * height
+        return x, y
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.fillRect(self.rect(), QColor("#dbeafe"))
+
+        width = self.width()
+        height = self.height()
+        painter.setPen(QPen(QColor("#bfdbfe"), 1))
+        for lon in range(-150, 151, 30):
+            x, _ = self.project(0.0, lon)
+            painter.drawLine(int(x), 0, int(x), height)
+        for lat in range(-60, 61, 30):
+            _, y = self.project(lat, 0.0)
+            painter.drawLine(0, int(y), width, int(y))
+
+        painter.setPen(QPen(QColor("#94a3b8"), 1))
+        painter.setBrush(QBrush(QColor("#f3f4f6")))
+        for continent in self.CONTINENTS:
+            polygon = QPolygonF()
+            for lon, lat in continent:
+                x, y = self.project(lat, lon)
+                polygon.append(QPointF(x, y))
+            painter.drawPolygon(polygon)
+
+        self.marker_positions = []
+        for cluster in self.clusters:
+            x, y = self.project(cluster["latitude"], cluster["longitude"])
+            count = len(cluster["records"])
+            diameter = min(44, 18 + (count * 3))
+            painter.setPen(QPen(QColor("#7f1d1d"), 1.5))
+            painter.setBrush(QBrush(QColor("#ef4444")))
+            painter.drawEllipse(int(x - diameter / 2), int(y - diameter / 2), diameter, diameter)
+            painter.setPen(QPen(QColor("white")))
+            painter.drawText(
+                int(x - diameter / 2),
+                int(y - diameter / 2),
+                diameter,
+                diameter,
+                Qt.AlignCenter,
+                str(count),
+            )
+            self.marker_positions.append((x, y, cluster))
+
+    def mousePressEvent(self, event) -> None:
+        point_x = event.position().x()
+        point_y = event.position().y()
+        nearest = None
+        nearest_distance = float("inf")
+        for x, y, cluster in self.marker_positions:
+            distance = ((point_x - x) ** 2 + (point_y - y) ** 2) ** 0.5
+            if distance < nearest_distance:
+                nearest_distance = distance
+                nearest = cluster
+        if nearest is not None and nearest_distance <= 24:
+            self.clusterSelected.emit(nearest["records"])
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(
-            "PhotoOrganizer Pro v0.3.0 — Çift Bulucu, GPS Konum, XMP & RAW Düzenleyici"
+            "PhotoOrganizer Pro v0.4.0 — Çift Bulucu, GPS Harita, XMP & RAW Düzenleyici"
         )
         self.resize(1380, 880)
 
@@ -186,6 +325,7 @@ class MainWindow(QMainWindow):
         self._build_similar_tab()
         self._build_blurry_tab()
         self._build_xmp_tab()
+        self._build_map_tab()
         self._build_organize_tab()
         self._build_rename_tab()
 
@@ -277,7 +417,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(splitter)
 
         btn_bar = QHBoxLayout()
-        btn_keep_sharpest = QPushButton("En Net ve Yüksek Çözünürlüklüyü Koru, Diğerlerini İşaretle")
+        btn_keep_sharpest = QPushButton(
+            "En Net ve Yüksek Çözünürlüklüyü Koru, Diğerlerini İşaretle"
+        )
         btn_keep_sharpest.clicked.connect(self._auto_check_best_quality)
 
         btn_trash = QPushButton("İşaretlileri Geri Dönüşüm Kutusuna Gönder")
@@ -349,7 +491,9 @@ class MainWindow(QMainWindow):
         self.xmp_label_combo.addItems(XMP_LABELS)
 
         self.xmp_tags_input = QLineEdit()
-        self.xmp_tags_input.setPlaceholderText("Virgülle ayrılmış etiketler (ör: Tatil, Portre, Viyana)...")
+        self.xmp_tags_input.setPlaceholderText(
+            "Virgülle ayrılmış etiketler (ör: Tatil, Portre, Viyana)..."
+        )
 
         btn_write_xmp = QPushButton("Seçili Fotoğraflara XMP Sidecar Yaz")
         btn_write_xmp.setStyleSheet(
@@ -376,6 +520,54 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.xmp_table)
 
         self.tabs.addTab(tab, "XMP Sidecar & Konum Kataloğu")
+
+    def _build_map_tab(self) -> None:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        controls = QHBoxLayout()
+        self.map_radius_spin = QSpinBox()
+        self.map_radius_spin.setRange(10, 1000)
+        self.map_radius_spin.setValue(75)
+        self.map_radius_spin.setSuffix(" km")
+
+        btn_refresh_map = QPushButton("Harita Kümelerini Yenile")
+        btn_refresh_map.clicked.connect(self._refresh_map)
+
+        self.map_summary_label = QLabel("GPS verisi bekleniyor.")
+        controls.addWidget(QLabel("Küme yarıçapı:"))
+        controls.addWidget(self.map_radius_spin)
+        controls.addWidget(btn_refresh_map)
+        controls.addWidget(self.map_summary_label, stretch=1)
+        layout.addLayout(controls)
+
+        splitter = QSplitter(Qt.Horizontal)
+        self.offline_map = OfflineMapWidget()
+        self.offline_map.clusterSelected.connect(self._show_map_cluster)
+        splitter.addWidget(self.offline_map)
+
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        self.map_cluster_table = QTableWidget(0, 4)
+        self.map_cluster_table.setHorizontalHeaderLabels(
+            ["Konum", "Fotoğraf", "Ülke / Şehir", "GPS"]
+        )
+        self.map_cluster_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.map_cluster_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.map_cluster_table.itemSelectionChanged.connect(self._show_selected_map_cluster)
+        right_layout.addWidget(self.map_cluster_table)
+
+        preview_scroll = QScrollArea()
+        preview_scroll.setWidgetResizable(True)
+        preview_container = QWidget()
+        self.map_preview_layout = QVBoxLayout(preview_container)
+        preview_scroll.setWidget(preview_container)
+        right_layout.addWidget(preview_scroll)
+        splitter.addWidget(right)
+        splitter.setSizes([760, 580])
+        layout.addWidget(splitter)
+
+        self.tabs.addTab(tab, "GPS Harita Kümeleri")
 
     def _build_organize_tab(self) -> None:
         tab = QWidget()
@@ -537,6 +729,7 @@ class MainWindow(QMainWindow):
         self._populate_tree(self.similar_tree, similar, "Benzer Grup")
         self._populate_blurry_tree(blurry)
         self._populate_xmp_table(all_recs)
+        self._refresh_map(all_recs)
 
         self.tabs.setTabText(0, f"Birebir Çiftler ({len(exact)})")
         self.tabs.setTabText(1, f"Benzer Fotoğraflar ({len(similar)})")
@@ -546,7 +739,9 @@ class MainWindow(QMainWindow):
             f"{len(exact)} çift grup, {len(similar)} benzer grup, {len(blurry)} bulanık fotoğraf."
         )
 
-    def _populate_tree(self, tree: QTreeWidget, groups: list[list[dict]], label_prefix: str) -> None:
+    def _populate_tree(
+        self, tree: QTreeWidget, groups: list[list[dict]], label_prefix: str
+    ) -> None:
         tree.clear()
         for idx, group in enumerate(groups, start=1):
             group_item = QTreeWidgetItem(
@@ -611,6 +806,90 @@ class MainWindow(QMainWindow):
             self.xmp_table.setItem(row, 3, QTableWidgetItem(label_str))
             self.xmp_table.setItem(row, 4, QTableWidgetItem(tags_str))
             self.xmp_table.setItem(row, 5, QTableWidgetItem(rec["path"]))
+
+    def _refresh_map(self, records: list[dict] | None = None) -> None:
+        if records is None:
+            records = self.scan_results.get("all_records", [])
+        radius_km = float(self.map_radius_spin.value())
+        self.offline_map.set_records(records, radius_km)
+        clusters = cluster_geotagged_records(records, radius_km)
+
+        self.map_cluster_table.setRowCount(len(clusters))
+        for row, cluster in enumerate(clusters):
+            cluster_records = cluster["records"]
+            countries = {
+                rec.get("country")
+                for rec in cluster_records
+                if rec.get("country") and rec["country"] != "UnknownCountry"
+            }
+            cities = {
+                rec.get("city")
+                for rec in cluster_records
+                if rec.get("city") and rec["city"] != "UnknownCity"
+            }
+            location = " / ".join(sorted(cities)) if cities else "Bilinmeyen konum"
+            country_city = " / ".join(sorted(countries)) if countries else "-"
+            if countries and cities:
+                country_city = f"{' / '.join(sorted(countries))} / {' / '.join(sorted(cities))}"
+
+            location_item = QTableWidgetItem(location)
+            location_item.setData(Qt.UserRole, cluster_records)
+            self.map_cluster_table.setItem(row, 0, location_item)
+            self.map_cluster_table.setItem(row, 1, QTableWidgetItem(str(len(cluster_records))))
+            self.map_cluster_table.setItem(row, 2, QTableWidgetItem(country_city))
+            self.map_cluster_table.setItem(
+                row,
+                3,
+                QTableWidgetItem(f"{cluster['latitude']:.5f}, {cluster['longitude']:.5f}"),
+            )
+
+        geotagged_count = sum(
+            1
+            for rec in records
+            if rec.get("latitude") is not None and rec.get("longitude") is not None
+        )
+        self.map_summary_label.setText(f"{geotagged_count} GPS'li fotoğraf | {len(clusters)} küme")
+
+    def _show_selected_map_cluster(self) -> None:
+        selected = self.map_cluster_table.selectedItems()
+        if not selected:
+            return
+        row = selected[0].row()
+        item = self.map_cluster_table.item(row, 0)
+        records = item.data(Qt.UserRole) if item else None
+        if records:
+            self._show_map_cluster(records)
+
+    def _show_map_cluster(self, records: list[dict]) -> None:
+        while self.map_preview_layout.count():
+            item = self.map_preview_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        if not records:
+            return
+
+        rec = records[0]
+        img_label = QLabel()
+        img_label.setAlignment(Qt.AlignCenter)
+        pix = load_pixmap_safe(rec["path"], max_size=420)
+        if not pix.isNull():
+            img_label.setPixmap(pix)
+        else:
+            img_label.setText("Önizleme Yüklenemedi")
+
+        names = ", ".join(Path(record["path"]).name for record in records[:8])
+        if len(records) > 8:
+            names += f" ... (+{len(records) - 8} dosya)"
+        info = QLabel(
+            f"<b>{len(records)} fotoğraf</b><br>"
+            f"{rec.get('country', 'UnknownCountry')} / {rec.get('city', 'UnknownCity')}<br>"
+            f"{names}"
+        )
+        info.setWordWrap(True)
+        self.map_preview_layout.addWidget(img_label)
+        self.map_preview_layout.addWidget(info)
+        self.map_preview_layout.addStretch()
 
     def _update_comparison_view(self, tree: QTreeWidget, layout: QHBoxLayout) -> None:
         while layout.count():
@@ -913,7 +1192,9 @@ class MainWindow(QMainWindow):
             self.rename_table.setItem(row, 0, QTableWidgetItem(old_p))
             self.rename_table.setItem(row, 1, QTableWidgetItem(new_p))
 
-        self.status_label.setText(f"Önizleme hazır: {len(self.rename_plan)} dosyanın adı değişecek.")
+        self.status_label.setText(
+            f"Önizleme hazır: {len(self.rename_plan)} dosyanın adı değişecek."
+        )
 
     def _apply_rename(self) -> None:
         if not self.rename_plan:

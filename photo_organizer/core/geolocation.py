@@ -1,6 +1,5 @@
 import math
 import re
-from typing import Optional
 
 try:
     import reverse_geocoder as rg
@@ -65,7 +64,7 @@ def _sanitize_location_token(value: str, fallback: str) -> str:
     return re.sub(r"\s+", "_", cleaned) or fallback
 
 
-def _dms_to_decimal(dms_tuple, ref: str) -> Optional[float]:
+def _dms_to_decimal(dms_tuple, ref: str) -> float | None:
     try:
         deg = float(dms_tuple[0])
         minutes = float(dms_tuple[1])
@@ -78,7 +77,7 @@ def _dms_to_decimal(dms_tuple, ref: str) -> Optional[float]:
         return None
 
 
-def parse_exif_gps_ifd(gps_ifd: dict) -> tuple[Optional[float], Optional[float]]:
+def parse_exif_gps_ifd(gps_ifd: dict) -> tuple[float | None, float | None]:
     """PIL GPS IFD sözlüğünden ondalık enlem (latitude) ve boylam (longitude) döndürür."""
     if not gps_ifd:
         return None, None
@@ -109,7 +108,7 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def reverse_geocode_offline(lat: Optional[float], lon: Optional[float]) -> tuple[str, str]:
+def reverse_geocode_offline(lat: float | None, lon: float | None) -> tuple[str, str]:
     """
     Enlem/boylam bilgisini tamamen çevrimdışı olarak (Ülke, Şehir) ikilisine dönüştürür.
     Öncelik: reverse_geocoder paketi -> yerleşik Haversine şehir kataloğu (150 km yarıçap).
@@ -139,3 +138,46 @@ def reverse_geocode_offline(lat: Optional[float], lon: Optional[float]) -> tuple
     if best_dist <= 150.0:
         return best_country, best_city
     return "UnknownCountry", "UnknownCity"
+
+
+def cluster_geotagged_records(records: list[dict], radius_km: float = 75.0) -> list[dict]:
+    """GPS koordinatlarına göre fotoğrafları basit çevrimdışı kümelere ayırır."""
+    clusters: list[dict] = []
+
+    for record in records:
+        lat = record.get("latitude")
+        lon = record.get("longitude")
+        if lat is None or lon is None:
+            continue
+        try:
+            lat = float(lat)
+            lon = float(lon)
+        except (TypeError, ValueError):
+            continue
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            continue
+
+        match_index = None
+        for index, cluster in enumerate(clusters):
+            distance = _haversine_km(lat, lon, cluster["latitude"], cluster["longitude"])
+            if distance <= radius_km:
+                match_index = index
+                break
+
+        if match_index is None:
+            clusters.append(
+                {
+                    "latitude": lat,
+                    "longitude": lon,
+                    "records": [record],
+                }
+            )
+            continue
+
+        cluster = clusters[match_index]
+        cluster["records"].append(record)
+        count = len(cluster["records"])
+        cluster["latitude"] = (cluster["latitude"] * (count - 1) + lat) / count
+        cluster["longitude"] = (cluster["longitude"] * (count - 1) + lon) / count
+
+    return sorted(clusters, key=lambda cluster: len(cluster["records"]), reverse=True)

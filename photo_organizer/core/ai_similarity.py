@@ -1,4 +1,3 @@
-from typing import Optional
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -32,7 +31,7 @@ class ClipFaissEngine:
             self.model = SentenceTransformer(self.model_name)
         return True
 
-    def compute_embedding(self, filepath: str) -> Optional[np.ndarray]:
+    def compute_embedding(self, filepath: str) -> np.ndarray | None:
         if not self.load_model():
             return None
         try:
@@ -80,7 +79,7 @@ class ClipFaissEngine:
                 continue
             group = [paths[i]]
             visited.add(i)
-            for score, j in zip(scores[i], indices[i]):
+            for score, j in zip(scores[i], indices[i], strict=False):
                 if j != i and j not in visited and score >= cosine_threshold:
                     group.append(paths[j])
                     visited.add(j)

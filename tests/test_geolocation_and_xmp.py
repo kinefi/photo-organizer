@@ -1,8 +1,14 @@
 from pathlib import Path
+
 from PIL import Image
+from PIL.TiffImagePlugin import IFDRational
 
 from photo_organizer.core.database import CacheDatabase
-from photo_organizer.core.geolocation import parse_exif_gps_ifd, reverse_geocode_offline
+from photo_organizer.core.geolocation import (
+    cluster_geotagged_records,
+    parse_exif_gps_ifd,
+    reverse_geocode_offline,
+)
 from photo_organizer.core.hasher import extract_image_features
 from photo_organizer.core.organizer import DirectoryOrganizer
 from photo_organizer.core.xmp_sidecar import (
@@ -24,20 +30,35 @@ def test_offline_reverse_geocoding():
     assert unk_city == "UnknownCity"
 
 
+def test_geotagged_record_clustering():
+    records = [
+        {"path": "vienna-1.jpg", "latitude": 48.2082, "longitude": 16.3738},
+        {"path": "vienna-2.jpg", "latitude": 48.2100, "longitude": 16.3750},
+        {"path": "istanbul.jpg", "latitude": 41.0082, "longitude": 28.9784},
+        {"path": "gps-missing.jpg", "latitude": None, "longitude": None},
+    ]
+
+    clusters = cluster_geotagged_records(records, radius_km=75.0)
+
+    assert len(clusters) == 2
+    assert sorted(len(cluster["records"]) for cluster in clusters) == [1, 2]
+
+
 def test_exif_gps_extraction_from_jpeg(tmp_path: Path):
     img = Image.new("RGB", (64, 64), color=(10, 20, 30))
     exif = Image.Exif()
     # GPS IFD pointer (0x8825)
     exif[0x8825] = {
         1: "N",
-        2: ((41, 1), (0, 1), (29, 1)),
+        2: (IFDRational(41), IFDRational(0), IFDRational(29, 1)),
         3: "E",
-        4: ((28, 1), (58, 1), (42, 1)),
+        4: (IFDRational(28), IFDRational(58), IFDRational(42)),
     }
     photo = tmp_path / "bosphorus.jpg"
     img.save(photo, format="JPEG", exif=exif.tobytes())
 
-    lat, lon = parse_exif_gps_ifd(exif.get_ifd(0x8825))
+    with Image.open(photo) as saved_img:
+        lat, lon = parse_exif_gps_ifd(saved_img.getexif().get_ifd(0x8825))
     assert lat is not None and abs(lat - 41.008) < 0.01
     assert lon is not None and abs(lon - 28.978) < 0.01
 
@@ -78,7 +99,9 @@ def test_xmp_sidecar_write_read_and_move_with_organizer(temp_db: CacheDatabase, 
         }
     ]
     organizer = DirectoryOrganizer(temp_db)
-    plan = organizer.generate_plan(records, str(target_root), scheme_template="{year}/{country}/{city}")
+    plan = organizer.generate_plan(
+        records, str(target_root), scheme_template="{year}/{country}/{city}"
+    )
     moved, errors = organizer.execute_plan(plan, mode="move", remove_empty_dirs=True)
     assert errors == []
     assert moved == 2  # Hem .CR2 hem .xmp taşındı

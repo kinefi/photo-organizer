@@ -1,7 +1,7 @@
 import os
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 import imagehash
 import numpy as np
@@ -54,7 +54,7 @@ class PhotoScanner:
         use_ai: bool = False,
         ai_threshold: float = 0.92,
         blur_threshold: float = 45.0,
-        progress_cb: Optional[Callable[[int, int, str], None]] = None,
+        progress_cb: Callable[[int, int, str], None] | None = None,
     ) -> dict:
         self._cancel_requested = False
         entries = list(self._scandir_recursive(folder))

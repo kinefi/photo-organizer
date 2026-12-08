@@ -8,8 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Planned
-- Map-based cluster view for geotagged photo archives.
 - Plugin API for custom post-scan hooks.
+
+## [0.4.0] - 2026-12-08
+
+### Added
+- **Offline Map-Based Location Clusters (`photo_organizer/core/geolocation.py`, `photo_organizer/ui/main_window.py`):**
+  - Added a built-in world map view for geotagged photo archives with no external map or network dependency.
+  - Groups nearby photos into distance-based clusters and supports configurable cluster radius.
+  - Lists cluster locations and photo counts, with file previews for selected clusters.
 
 ## [0.3.0] - 2026-12-08
 

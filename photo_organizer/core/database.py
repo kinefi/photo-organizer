@@ -1,7 +1,6 @@
 import json
 import sqlite3
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 
@@ -78,7 +77,7 @@ class CacheDatabase:
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE files ADD COLUMN {col_name} {col_type};")
 
-    def get_cached_file(self, path: str, size: int, mtime: float) -> Optional[dict]:
+    def get_cached_file(self, path: str, size: int, mtime: float) -> dict | None:
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM files WHERE path = ? AND size = ? AND ABS(mtime - ?) < 0.001",
@@ -91,26 +90,28 @@ class CacheDatabase:
         path: str,
         size: int,
         mtime: float,
-        partial_hash: Optional[str] = None,
-        full_hash: Optional[str] = None,
-        dhash: Optional[str] = None,
-        phash: Optional[str] = None,
-        exif_date: Optional[str] = None,
-        camera_model: Optional[str] = None,
-        width: Optional[int] = None,
-        height: Optional[int] = None,
-        blur_score: Optional[float] = None,
-        is_raw: Optional[int] = None,
-        latitude: Optional[float] = None,
-        longitude: Optional[float] = None,
-        country: Optional[str] = None,
-        city: Optional[str] = None,
-        xmp_rating: Optional[int] = None,
-        xmp_label: Optional[str] = None,
-        xmp_tags: Optional[str] = None,
-        clip_embedding: Optional[np.ndarray] = None,
+        partial_hash: str | None = None,
+        full_hash: str | None = None,
+        dhash: str | None = None,
+        phash: str | None = None,
+        exif_date: str | None = None,
+        camera_model: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        blur_score: float | None = None,
+        is_raw: int | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
+        country: str | None = None,
+        city: str | None = None,
+        xmp_rating: int | None = None,
+        xmp_label: str | None = None,
+        xmp_tags: str | None = None,
+        clip_embedding: np.ndarray | None = None,
     ) -> None:
-        emb_blob = clip_embedding.astype(np.float32).tobytes() if clip_embedding is not None else None
+        emb_blob = (
+            clip_embedding.astype(np.float32).tobytes() if clip_embedding is not None else None
+        )
         with self._connect() as conn:
             conn.execute(
                 """
@@ -177,7 +178,7 @@ class CacheDatabase:
                 (batch_id, action_type, json.dumps(operations, ensure_ascii=False)),
             )
 
-    def pop_last_file_batch(self) -> Optional[tuple[str, list[tuple[str, str]]]]:
+    def pop_last_file_batch(self) -> tuple[str, list[tuple[str, str]]] | None:
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT batch_id, action_type, operations_json FROM file_batches ORDER BY rowid DESC LIMIT 1"

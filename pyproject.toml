@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "photo-organizer"
-version = "0.3.0"
+version = "0.4.0"
 description = "A fast, multi-threaded desktop application for deduplicating, grouping similar photos, offline GPS geolocation sorting, XMP sidecar tagging, and batch-renaming image archives."
 readme = "README.md"
 requires-python = ">=3.11"

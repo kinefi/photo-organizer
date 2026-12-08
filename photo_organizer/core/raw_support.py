@@ -3,7 +3,6 @@ import re
 import shutil
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 from PIL import Image
 
@@ -100,7 +99,7 @@ def extract_raw_metadata(filepath: str) -> dict:
     return meta
 
 
-def open_raw_preview_image(filepath: str) -> Optional[Image.Image]:
+def open_raw_preview_image(filepath: str) -> Image.Image | None:
     """
     RAW dosyasından hızlı gömülü önizleme (JPEG thumb) veya demosaic PIL Image döndürür.
     """

@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from PIL import Image, ImageFilter
 
 from photo_organizer.core.blur import compute_sharpness_score
