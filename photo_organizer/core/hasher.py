@@ -1,8 +1,10 @@
 import hashlib
+import logging
+from contextlib import suppress
 from datetime import datetime
 
 import imagehash
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from photo_organizer.core.blur import compute_sharpness_score
 from photo_organizer.core.geolocation import parse_exif_gps_ifd, reverse_geocode_offline
@@ -15,12 +17,12 @@ from photo_organizer.core.raw_support import (
 )
 from photo_organizer.core.xmp_sidecar import read_xmp_sidecar
 
-try:
+logger = logging.getLogger(__name__)
+
+with suppress(ImportError):
     from pillow_heif import register_heif_opener
 
     register_heif_opener()
-except ImportError:
-    pass
 
 
 STANDARD_EXTENSIONS = {
@@ -119,7 +121,7 @@ def extract_image_features(filepath: str) -> dict:
                         dt = datetime.strptime(cleaned, "%Y:%m:%d %H:%M:%S")
                         result["exif_date"] = dt.strftime("%Y-%m-%d_%H-%M-%S")
                     except ValueError:
-                        pass
+                        logger.debug("Unparseable EXIF date %r in %s", cleaned, filepath)
 
                 raw_model = exif_data.get(272)
                 if raw_model and isinstance(raw_model, str):
@@ -132,15 +134,15 @@ def extract_image_features(filepath: str) -> dict:
                         result["latitude"] = lat
                         result["longitude"] = lon
                         result["country"], result["city"] = reverse_geocode_offline(lat, lon)
-                except Exception:
-                    pass
+                except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                    logger.debug("Failed to parse GPS EXIF data for %s: %s", filepath, exc)
 
             transposed = ImageOps.exif_transpose(img)
             result["width"], result["height"] = transposed.size
             result["dhash"] = str(imagehash.dhash(transposed, hash_size=8))
             result["phash"] = str(imagehash.phash(transposed, hash_size=8))
             result["blur_score"] = compute_sharpness_score(transposed)
-    except Exception:
-        pass
+    except (OSError, UnidentifiedImageError, ValueError) as exc:
+        logger.warning("Could not extract features from %s: %s", filepath, exc)
 
     return result

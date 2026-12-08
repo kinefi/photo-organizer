@@ -1,4 +1,6 @@
+import logging
 import os
+import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -6,6 +8,8 @@ from pathlib import Path
 from photo_organizer.core.database import CacheDatabase
 from photo_organizer.core.fileops import TargetPlanner, group_by_stem, transfer
 from photo_organizer.utils.win_paths import to_extended_path
+
+logger = logging.getLogger(__name__)
 
 FOLDER_SCHEMES = {
     "YYYY/MM": "{year}/{month}",
@@ -82,7 +86,7 @@ class DirectoryOrganizer:
                 if mode != "copy":
                     source_dirs.add(Path(src_p).parent)
                 transfer(src_p, dst_p, mode, completed)
-            except Exception as e:
+            except (OSError, shutil.Error) as e:
                 errors.append(f"{Path(src_p).name} -> {e}")
 
         if mode == "move" and remove_empty_dirs:
@@ -91,8 +95,8 @@ class DirectoryOrganizer:
                     ext_d = to_extended_path(d)
                     if os.path.isdir(ext_d) and not os.listdir(ext_d):
                         os.rmdir(ext_d)
-                except Exception:
-                    pass
+                except OSError as exc:
+                    logger.debug("Could not remove directory %s: %s", d, exc)
 
         if completed:
             batch_id = str(uuid.uuid4())

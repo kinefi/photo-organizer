@@ -1,7 +1,11 @@
+import logging
+
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from photo_organizer.core.raw_support import is_raw_file, open_raw_preview_image
+
+logger = logging.getLogger(__name__)
 
 try:
     import faiss
@@ -51,7 +55,8 @@ class ClipFaissEngine:
                 rgb_img = ImageOps.exif_transpose(img).convert("RGB")
                 emb = self.model.encode(rgb_img, convert_to_numpy=True, normalize_embeddings=True)
                 return emb.astype(np.float32)
-        except Exception:
+        except (OSError, UnidentifiedImageError, ValueError, RuntimeError) as exc:
+            logger.debug("Failed to compute CLIP embedding for %s: %s", filepath, exc)
             return None
 
     def find_similar_groups(

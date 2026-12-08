@@ -1,8 +1,12 @@
+import logging
 import os
 from pathlib import Path
 from xml.dom import minidom
+from xml.parsers.expat import ExpatError
 
 from photo_organizer.utils.win_paths import to_extended_path
+
+logger = logging.getLogger(__name__)
 
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 XMP_BASIC_NS = "http://ns.adobe.com/xap/1.0/"
@@ -77,8 +81,8 @@ def read_xmp_sidecar(photo_path: str | Path) -> dict:
                 result["tags"] += [
                     _text(li) for li in subject.getElementsByTagNameNS(RDF_NS, "li") if _text(li)
                 ]
-    except Exception:
-        pass
+    except (OSError, ExpatError, ValueError, TypeError) as exc:
+        logger.debug("Failed to parse XMP sidecar %s: %s", ext_xmp, exc)
 
     return result
 
@@ -101,7 +105,7 @@ def write_xmp_sidecar(
     if os.path.exists(ext_xmp):
         try:
             doc = minidom.parse(ext_xmp)
-        except Exception as e:
+        except (OSError, ExpatError) as e:
             raise ValueError(
                 f"Existing XMP is unreadable and was not changed: {xmp_path} ({e})"
             ) from e

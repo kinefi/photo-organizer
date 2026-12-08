@@ -1,10 +1,13 @@
 import io
+import logging
 import re
 import shutil
 from datetime import datetime
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
+
+logger = logging.getLogger(__name__)
 
 try:
     import rawpy
@@ -79,8 +82,8 @@ def extract_raw_metadata(filepath: str) -> dict:
                     meta["longitude"] = round(float(lon), 6)
                 if meta["exif_date"] or meta["camera_model"]:
                     return meta
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, IndexError, KeyError, RuntimeError) as exc:
+            logger.debug("ExifTool metadata extraction failed for %s: %s", filepath, exc)
 
     try:
         with open(filepath, "rb") as f:
@@ -93,8 +96,8 @@ def extract_raw_metadata(filepath: str) -> dict:
             raw_str = match.group(0).decode("ascii")
             dt = datetime.strptime(raw_str, "%Y:%m:%d %H:%M:%S")
             meta["exif_date"] = dt.strftime("%Y-%m-%d_%H-%M-%S")
-    except Exception:
-        pass
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        logger.debug("Binary header scan failed for %s: %s", filepath, exc)
 
     return meta
 
@@ -104,18 +107,25 @@ def open_raw_preview_image(filepath: str) -> Image.Image | None:
     Return the embedded JPEG preview or a demosaiced PIL image of a RAW file.
     """
     if RAWPY_AVAILABLE:
+        rawpy_errors = (
+            OSError,
+            UnidentifiedImageError,
+            ValueError,
+            RuntimeError,
+            rawpy.LibRawError,
+        )
         try:
             with rawpy.imread(filepath) as raw:
                 try:
                     thumb = raw.extract_thumb()
                     if thumb.format == rawpy.ThumbFormat.JPEG:
                         return Image.open(io.BytesIO(thumb.data))
-                except Exception:
-                    pass
+                except rawpy_errors as exc:
+                    logger.debug("No usable embedded RAW thumbnail in %s: %s", filepath, exc)
                 rgb = raw.postprocess(use_camera_wb=True, half_size=True, no_auto_bright=True)
                 return Image.fromarray(rgb)
-        except Exception:
-            pass
+        except rawpy_errors as exc:
+            logger.debug("rawpy failed to decode %s: %s", filepath, exc)
 
     try:
         with open(filepath, "rb") as f:
@@ -127,8 +137,8 @@ def open_raw_preview_image(filepath: str) -> Image.Image | None:
                 img = Image.open(io.BytesIO(data[start : end + 2]))
                 img.load()
                 return img
-    except Exception:
-        pass
+    except (OSError, UnidentifiedImageError, ValueError) as exc:
+        logger.debug("Fallback JPEG scan failed for %s: %s", filepath, exc)
 
     return None
 

@@ -1,6 +1,7 @@
 """Shared no-overwrite file operations for renaming, organizing and undo."""
 
 import filecmp
+import logging
 import os
 import re
 import shutil
@@ -9,6 +10,8 @@ from pathlib import Path
 
 from photo_organizer.core.hasher import SUPPORTED_EXTENSIONS
 from photo_organizer.utils.win_paths import to_extended_path
+
+logger = logging.getLogger(__name__)
 
 _INVALID_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 
@@ -88,8 +91,12 @@ class TargetPlanner:
                         found = _stem_of(entry.name)
                         if found is not None:
                             listing[found].append(directory / entry.name)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug(
+                    "Directory %s not scanned (does not exist yet or unreadable): %s",
+                    directory,
+                    exc,
+                )
             self._listings[key] = listing
         return self._listings[key].get(stem.lower(), [])
 
