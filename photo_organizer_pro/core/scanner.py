@@ -1,0 +1,188 @@
+import os
+from pathlib import Path
+from collections import defaultdict
+from typing import Callable, Optional
+import numpy as np
+import imagehash
+
+from photo_organizer_pro.core.database import CacheDatabase
+from photo_organizer_pro.core.hasher import (
+    SUPPORTED_EXTENSIONS,
+    compute_hashes,
+    extract_image_features,
+)
+from photo_organizer_pro.core.ai_similarity import ClipFaissEngine
+from photo_organizer_pro.utils.win_paths import to_extended_path, from_extended_path
+
+
+class PhotoScanner:
+    """
+    Klasör tarama, SQLite önbellekleme, kesin kopya ve benzerlik analizi orkestratörü.
+    """
+
+    def __init__(self, db: CacheDatabase):
+        self.db = db
+        self.ai_engine = ClipFaissEngine()
+        self._cancel_requested = False
+
+    def cancel(self) -> None:
+        self._cancel_requested = True
+
+    def _scandir_recursive(self, folder: str):
+        stack = [to_extended_path(folder)]
+        while stack:
+            if self._cancel_requested:
+                return
+            current_dir = stack.pop()
+            try:
+                with os.scandir(current_dir) as it:
+                    for entry in it:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            ext = Path(entry.name).suffix.lower()
+                            if ext in SUPPORTED_EXTENSIONS:
+                                yield entry
+            except PermissionError:
+                continue
+
+    def scan_folder(
+        self,
+        folder: str,
+        similarity_threshold: int = 6,
+        use_ai: bool = False,
+        ai_threshold: float = 0.92,
+        progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    ) -> dict:
+        self._cancel_requested = False
+        entries = list(self._scandir_recursive(folder))
+        total = len(entries)
+
+        size_groups = defaultdict(list)
+        all_records = {}
+
+        for idx, entry in enumerate(entries, start=1):
+            if self._cancel_requested:
+                return {"cancelled": True}
+
+            stat = entry.stat()
+            clean_path = from_extended_path(entry.path)
+            ext_path = entry.path
+
+            if progress_cb and (idx % 10 == 0 or idx == total):
+                progress_cb(idx, total, f"İndeksleniyor: {Path(clean_path).name}")
+
+            cached = self.db.get_cached_file(clean_path, stat.st_size, stat.st_mtime)
+            if cached and cached.get("dhash"):
+                record = cached
+            else:
+                feats = extract_image_features(ext_path)
+                self.db.upsert_file(
+                    path=clean_path,
+                    size=stat.st_size,
+                    mtime=stat.st_mtime,
+                    dhash=feats["dhash"],
+                    phash=feats["phash"],
+                    exif_date=feats["exif_date"],
+                    width=feats["width"],
+                    height=feats["height"],
+                )
+                record = self.db.get_cached_file(clean_path, stat.st_size, stat.st_mtime)
+
+            if record:
+                all_records[clean_path] = record
+                size_groups[stat.st_size].append(record)
+
+        exact_groups = defaultdict(list)
+        representative_records = []
+
+        for size, recs in size_groups.items():
+            if len(recs) == 1:
+                representative_records.append(recs[0])
+                continue
+
+            partial_groups = defaultdict(list)
+            for r in recs:
+                p_hash = r.get("partial_hash")
+                f_hash = r.get("full_hash")
+                if not p_hash or not f_hash:
+                    p_hash, f_hash = compute_hashes(to_extended_path(r["path"]))
+                    self.db.upsert_file(
+                        path=r["path"],
+                        size=r["size"],
+                        mtime=r["mtime"],
+                        partial_hash=p_hash,
+                        full_hash=f_hash,
+                    )
+                    r["partial_hash"] = p_hash
+                    r["full_hash"] = f_hash
+                partial_groups[p_hash].append(r)
+
+            for p_hash, p_recs in partial_groups.items():
+                if len(p_recs) == 1:
+                    representative_records.append(p_recs[0])
+                else:
+                    by_full = defaultdict(list)
+                    for r in p_recs:
+                        by_full[r["full_hash"]].append(r)
+                    for f_hash, f_recs in by_full.items():
+                        representative_records.append(f_recs[0])
+                        if len(f_recs) > 1:
+                            exact_groups[f_hash].extend(f_recs)
+
+        similar_groups = []
+        if use_ai and self.ai_engine.available:
+            ai_items = []
+            for idx, r in enumerate(representative_records, start=1):
+                if progress_cb and idx % 5 == 0:
+                    progress_cb(idx, len(representative_records), "AI CLIP vektörleri hesaplanıyor...")
+                emb_blob = r.get("clip_embedding")
+                if emb_blob:
+                    emb = np.frombuffer(emb_blob, dtype=np.float32)
+                else:
+                    emb = self.ai_engine.compute_embedding(to_extended_path(r["path"]))
+                    if emb is not None:
+                        self.db.upsert_file(
+                            path=r["path"],
+                            size=r["size"],
+                            mtime=r["mtime"],
+                            clip_embedding=emb,
+                        )
+                if emb is not None:
+                    ai_items.append((r["path"], emb))
+
+            raw_ai_groups = self.ai_engine.find_similar_groups(ai_items, cosine_threshold=ai_threshold)
+            for g in raw_ai_groups:
+                similar_groups.append([all_records[p] for p in g])
+        else:
+            hash_items = []
+            for r in representative_records:
+                if r.get("dhash") and r.get("phash"):
+                    hash_items.append(
+                        (r, imagehash.hex_to_hash(r["dhash"]), imagehash.hex_to_hash(r["phash"]))
+                    )
+
+            visited = set()
+            for i in range(len(hash_items)):
+                if i in visited:
+                    continue
+                base_rec, base_d, base_p = hash_items[i]
+                group = [base_rec]
+                for j in range(i + 1, len(hash_items)):
+                    if j in visited:
+                        continue
+                    cand_rec, cand_d, cand_p = hash_items[j]
+                    dist = min(base_d - cand_d, base_p - cand_p)
+                    if dist <= similarity_threshold:
+                        group.append(cand_rec)
+                        visited.add(j)
+                if len(group) > 1:
+                    similar_groups.append(group)
+
+        return {
+            "cancelled": False,
+            "total_scanned": total,
+            "all_records": list(all_records.values()),
+            "exact_duplicates": list(exact_groups.values()),
+            "similar_groups": similar_groups,
+        }

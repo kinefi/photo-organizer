@@ -1,0 +1,73 @@
+from typing import Optional
+import numpy as np
+from PIL import Image, ImageOps
+
+try:
+    from sentence_transformers import SentenceTransformer
+    import faiss
+    AI_AVAILABLE = True
+except ImportError:
+    AI_AVAILABLE = False
+
+
+class ClipFaissEngine:
+    """
+    Opsiyonel CLIP + FAISS anlamsal benzerlik motoru.
+    Kütüphaneler yüklü değilse güvenli şekilde devre dışı kalır.
+    """
+
+    def __init__(self, model_name: str = "clip-ViT-B-32"):
+        self.available = AI_AVAILABLE
+        self.model = None
+        self.model_name = model_name
+
+    def load_model(self) -> bool:
+        if not self.available:
+            return False
+        if self.model is None:
+            self.model = SentenceTransformer(self.model_name)
+        return True
+
+    def compute_embedding(self, filepath: str) -> Optional[np.ndarray]:
+        if not self.load_model():
+            return None
+        try:
+            with Image.open(filepath) as img:
+                rgb_img = ImageOps.exif_transpose(img).convert("RGB")
+                emb = self.model.encode(rgb_img, convert_to_numpy=True, normalize_embeddings=True)
+                return emb.astype(np.float32)
+        except Exception:
+            return None
+
+    def find_similar_groups(
+        self, items: list[tuple[str, np.ndarray]], cosine_threshold: float = 0.92
+    ) -> list[list[str]]:
+        if not self.available or len(items) < 2:
+            return []
+
+        paths = [item[0] for item in items]
+        vectors = np.vstack([item[1] for item in items]).astype(np.float32)
+        faiss.normalize_L2(vectors)
+
+        dim = vectors.shape[1]
+        index = faiss.IndexFlatIP(dim)
+        index.add(vectors)
+
+        k = min(15, len(paths))
+        scores, indices = index.search(vectors, k)
+
+        visited = set()
+        groups = []
+        for i in range(len(paths)):
+            if i in visited:
+                continue
+            group = [paths[i]]
+            visited.add(i)
+            for score, j in zip(scores[i], indices[i]):
+                if j != i and j not in visited and score >= cosine_threshold:
+                    group.append(paths[j])
+                    visited.add(j)
+            if len(group) > 1:
+                groups.append(group)
+
+        return groups
