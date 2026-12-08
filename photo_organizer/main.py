@@ -2,7 +2,7 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
-from photo_organizer_pro.ui.main_window import MainWindow
+from photo_organizer.ui.main_window import MainWindow
 
 
 def main() -> None:

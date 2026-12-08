@@ -3,12 +3,26 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "photo-organizer-pro"
-version = "0.2.0"
-description = "A fast, multi-threaded desktop application for deduplicating, grouping similar photos, and batch-renaming or organizing image archives."
+name = "photo-organizer"
+version = "0.3.0"
+description = "A fast, multi-threaded desktop application for deduplicating, grouping similar photos, offline GPS geolocation sorting, XMP sidecar tagging, and batch-renaming image archives."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
+authors = [
+    { name = "kinefi" },
+]
+keywords = ["photo-organizer", "deduplication", "exif", "gps", "xmp", "raw", "pyside6"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Graphics",
+]
 dependencies = [
     "PySide6>=6.6.0",
     "Pillow>=10.0.0",
@@ -19,10 +33,19 @@ dependencies = [
     "send2trash>=1.8.2",
 ]
 
+[project.urls]
+Homepage = "https://github.com/kinefi/photo-organizer"
+Repository = "https://github.com/kinefi/photo-organizer"
+Issues = "https://github.com/kinefi/photo-organizer/issues"
+Changelog = "https://github.com/kinefi/photo-organizer/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 raw = [
     "PyExifTool>=0.5.6",
     "rawpy>=0.19.0",
+]
+geo = [
+    "reverse_geocoder>=1.5.1",
 ]
 ai = [
     "sentence-transformers>=2.6.0",
@@ -41,10 +64,10 @@ dev = [
 ]
 
 [project.scripts]
-photo-organizer = "photo_organizer_pro.main:main"
+photo-organizer = "photo_organizer.main:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["photo_organizer_pro"]
+packages = ["photo_organizer"]
 
 [tool.ruff]
 line-length = 100

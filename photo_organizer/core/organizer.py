@@ -4,13 +4,16 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from photo_organizer_pro.core.database import CacheDatabase
-from photo_organizer_pro.utils.win_paths import to_extended_path
+from photo_organizer.core.database import CacheDatabase
+from photo_organizer.core.xmp_sidecar import get_xmp_sidecar_path
+from photo_organizer.utils.win_paths import to_extended_path
 
 FOLDER_SCHEMES = {
     "YYYY/MM": "{year}/{month}",
     "YYYY/MM/DD": "{year}/{month}/{day}",
     "YYYY/YYYY-MM-DD": "{year}/{year}-{month}-{day}",
+    "YYYY/Country/City": "{year}/{country}/{city}",
+    "Country/City/YYYY-MM": "{country}/{city}/{year}-{month}",
     "YYYY/CameraModel": "{year}/{camera}",
     "YYYY/MM/RAW_vs_JPG": "{year}/{month}/{type}",
 }
@@ -18,8 +21,8 @@ FOLDER_SCHEMES = {
 
 class DirectoryOrganizer:
     """
-    Fotoğrafları EXIF tarihine ve kamera/format bilgisine göre
-    klasör ağacına (YYYY/MM vb.) taşıyan veya kopyalayan düzenleyici.
+    Fotoğrafları EXIF tarihine, GPS konumuna ({country}/{city}) ve kamera/format
+    bilgisine göre klasör ağacına taşıyan veya kopyalayan düzenleyici.
     """
 
     def __init__(self, db: CacheDatabase):
@@ -44,6 +47,8 @@ class DirectoryOrganizer:
             month = date_str[5:7]
             day = date_str[8:10]
             camera = rec.get("camera_model") or "UnknownCamera"
+            country = rec.get("country") or "UnknownCountry"
+            city = rec.get("city") or "UnknownCity"
             media_type = "RAW" if rec.get("is_raw") else "Standard"
 
             rel_folder = (
@@ -51,6 +56,8 @@ class DirectoryOrganizer:
                 .replace("{month}", month)
                 .replace("{day}", day)
                 .replace("{camera}", camera)
+                .replace("{country}", country)
+                .replace("{city}", city)
                 .replace("{type}", media_type)
             )
 
@@ -91,6 +98,15 @@ class DirectoryOrganizer:
                     source_dirs.add(Path(src_p).parent)
                     shutil.move(to_extended_path(src_p), to_extended_path(dst_p))
                 completed.append((src_p, dst_p))
+
+                src_xmp = get_xmp_sidecar_path(src_p)
+                if os.path.exists(to_extended_path(src_xmp)):
+                    dst_xmp = get_xmp_sidecar_path(dst_p)
+                    if mode == "copy":
+                        shutil.copy2(to_extended_path(src_xmp), to_extended_path(dst_xmp))
+                    else:
+                        shutil.move(to_extended_path(src_xmp), to_extended_path(dst_xmp))
+                    completed.append((str(src_xmp), str(dst_xmp)))
             except Exception as e:
                 errors.append(f"{Path(src_p).name} -> {e}")
 

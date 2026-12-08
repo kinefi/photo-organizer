@@ -3,7 +3,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image, ImageOps
 
-from photo_organizer_pro.core.raw_support import is_raw_file, open_raw_preview_image
+from photo_organizer.core.raw_support import is_raw_file, open_raw_preview_image
 
 try:
     import faiss

@@ -3,14 +3,15 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from photo_organizer_pro.core.database import CacheDatabase
-from photo_organizer_pro.utils.win_paths import to_extended_path
+from photo_organizer.core.database import CacheDatabase
+from photo_organizer.core.xmp_sidecar import get_xmp_sidecar_path
+from photo_organizer.utils.win_paths import to_extended_path
 
 
 class BatchRenamer:
     """
-    EXIF tarihine veya özel şablona göre çakışmasız (atomik sayaçlı) yeniden adlandırma motoru.
-    Dry-Run önizlemesi ve SQLite destekli tek tıkla Geri Al (Undo) sunar.
+    EXIF tarihine, konumuna veya özel şablona göre çakışmasız yeniden adlandırma motoru.
+    Varsa eşleşen .xmp yan dosyalarını da otomatik olarak taşır ve Undo ile geri alır.
     """
 
     def __init__(self, db: CacheDatabase):
@@ -44,6 +45,8 @@ class BatchRenamer:
                 "%Y-%m-%d_%H-%M-%S"
             )
             cam_str = rec.get("camera_model") or "Camera"
+            country_str = rec.get("country") or "UnknownCountry"
+            city_str = rec.get("city") or "UnknownCity"
             seq_str = str(idx).zfill(seq_digits)
 
             base_name = (
@@ -52,6 +55,8 @@ class BatchRenamer:
                 .replace("{seq}", seq_str)
                 .replace("{orig}", old_path.stem)
                 .replace("{camera}", cam_str)
+                .replace("{country}", country_str)
+                .replace("{city}", city_str)
             )
 
             candidate = parent / f"{base_name}{ext}"
@@ -77,6 +82,12 @@ class BatchRenamer:
             try:
                 os.rename(to_extended_path(old_p), to_extended_path(new_p))
                 completed.append((old_p, new_p))
+
+                old_xmp = get_xmp_sidecar_path(old_p)
+                if os.path.exists(to_extended_path(old_xmp)):
+                    new_xmp = get_xmp_sidecar_path(new_p)
+                    os.rename(to_extended_path(old_xmp), to_extended_path(new_xmp))
+                    completed.append((str(old_xmp), str(new_xmp)))
             except Exception as e:
                 errors.append(f"{Path(old_p).name} -> {e}")
 

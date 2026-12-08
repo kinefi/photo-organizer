@@ -1,6 +1,6 @@
 from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 
-from photo_organizer_pro.core.scanner import PhotoScanner
+from photo_organizer.core.scanner import PhotoScanner
 
 
 class WorkerSignals(QObject):

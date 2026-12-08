@@ -17,14 +17,14 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            asset_name: PhotoOrganizerPro-windows-x64.zip
-            bin_name: PhotoOrganizerPro.exe
+            asset_name: PhotoOrganizer-windows-x64.zip
+            bin_name: PhotoOrganizer.exe
           - os: ubuntu-latest
-            asset_name: PhotoOrganizerPro-linux-x64.tar.gz
-            bin_name: PhotoOrganizerPro
+            asset_name: photoorganizer-linux-x64.tar.gz
+            bin_name: photoorganizer
           - os: macos-latest
-            asset_name: PhotoOrganizerPro-macos-universal.tar.gz
-            bin_name: PhotoOrganizerPro
+            asset_name: photoorganizer-macos-universal.tar.gz
+            bin_name: photoorganizer
 
     runs-on: ${{ matrix.os }}
 
@@ -52,21 +52,16 @@ jobs:
         run: uv sync --extra build
 
       - name: Build single-file executable
-        run: |
-          uv run pyinstaller --noconfirm --onefile --windowed \
-            --name "PhotoOrganizerPro" \
-            photo_organizer_pro/main.py
+        run: uv run pyinstaller --noconfirm --onefile --windowed --name "photoorganizer" photo_organizer/main.py
 
       - name: Package Windows archive
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          Compress-Archive -Path "dist/${{ matrix.bin_name }}" -DestinationPath "dist/${{ matrix.asset_name }}"
+        run: Compress-Archive -Path "dist/${{ matrix.bin_name }}" -DestinationPath "dist/${{ matrix.asset_name }}"
 
       - name: Package Unix archive
         if: runner.os != 'Windows'
-        run: |
-          tar -czvf "dist/${{ matrix.asset_name }}" -C dist "${{ matrix.bin_name }}"
+        run: tar -czvf "dist/${{ matrix.asset_name }}" -C dist "${{ matrix.bin_name }}"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

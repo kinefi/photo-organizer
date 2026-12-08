@@ -43,17 +43,28 @@ def is_raw_file(filepath: str | Path) -> bool:
 
 def extract_raw_metadata(filepath: str) -> dict:
     """
-    RAW dosyalarından EXIF tarihini ve kamera modelini çıkarır.
-    Öncelik sırası: PyExifTool -> rawpy -> gömülü JPEG / ikili başlık taraması.
+    RAW dosyalarından EXIF tarihi, kamera modeli ve GPS koordinatlarını çıkarır.
+    Öncelik sırası: PyExifTool -> gömülü JPEG / ikili başlık taraması.
     """
-    meta = {"exif_date": None, "camera_model": None}
+    meta = {
+        "exif_date": None,
+        "camera_model": None,
+        "latitude": None,
+        "longitude": None,
+    }
 
     if EXIFTOOL_AVAILABLE:
         try:
             with exiftool.ExifToolHelper() as et:
                 tags = et.get_tags(
                     filepath,
-                    tags=["EXIF:DateTimeOriginal", "EXIF:CreateDate", "EXIF:Model"],
+                    tags=[
+                        "EXIF:DateTimeOriginal",
+                        "EXIF:CreateDate",
+                        "EXIF:Model",
+                        "Composite:GPSLatitude",
+                        "Composite:GPSLongitude",
+                    ],
                 )[0]
                 raw_date = tags.get("EXIF:DateTimeOriginal") or tags.get("EXIF:CreateDate")
                 if raw_date:
@@ -62,6 +73,11 @@ def extract_raw_metadata(filepath: str) -> dict:
                 model = tags.get("EXIF:Model")
                 if model:
                     meta["camera_model"] = _sanitize_model(str(model))
+                lat = tags.get("Composite:GPSLatitude")
+                lon = tags.get("Composite:GPSLongitude")
+                if lat is not None and lon is not None:
+                    meta["latitude"] = round(float(lat), 6)
+                    meta["longitude"] = round(float(lon), 6)
                 if meta["exif_date"] or meta["camera_model"]:
                     return meta
         except Exception:

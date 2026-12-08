@@ -6,14 +6,14 @@ from typing import Callable, Optional
 import imagehash
 import numpy as np
 
-from photo_organizer_pro.core.ai_similarity import ClipFaissEngine
-from photo_organizer_pro.core.database import CacheDatabase
-from photo_organizer_pro.core.hasher import (
+from photo_organizer.core.ai_similarity import ClipFaissEngine
+from photo_organizer.core.database import CacheDatabase
+from photo_organizer.core.hasher import (
     SUPPORTED_EXTENSIONS,
     compute_hashes,
     extract_image_features,
 )
-from photo_organizer_pro.utils.win_paths import from_extended_path, to_extended_path
+from photo_organizer.utils.win_paths import from_extended_path, to_extended_path
 
 
 class PhotoScanner:
@@ -75,7 +75,12 @@ class PhotoScanner:
                 progress_cb(idx, total, f"İndeksleniyor: {Path(clean_path).name}")
 
             cached = self.db.get_cached_file(clean_path, stat.st_size, stat.st_mtime)
-            if cached and cached.get("dhash") is not None and cached.get("blur_score") is not None:
+            if (
+                cached
+                and cached.get("dhash") is not None
+                and cached.get("blur_score") is not None
+                and cached.get("country") is not None
+            ):
                 record = cached
             else:
                 feats = extract_image_features(ext_path)
@@ -91,6 +96,13 @@ class PhotoScanner:
                     height=feats["height"],
                     blur_score=feats["blur_score"],
                     is_raw=feats["is_raw"],
+                    latitude=feats["latitude"],
+                    longitude=feats["longitude"],
+                    country=feats["country"],
+                    city=feats["city"],
+                    xmp_rating=feats["xmp_rating"],
+                    xmp_label=feats["xmp_label"],
+                    xmp_tags=feats["xmp_tags"],
                 )
                 record = self.db.get_cached_file(clean_path, stat.st_size, stat.st_mtime)
 

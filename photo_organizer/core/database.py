@@ -7,7 +7,7 @@ import numpy as np
 
 
 class CacheDatabase:
-    """Hash, EXIF, bulanıklık skoru, CLIP embedding ve dosya işlem geçmişini saklayan SQLite yöneticisi."""
+    """Hash, EXIF, GPS konum, XMP yan dosya, bulanıklık ve dosya işlem geçmişini saklayan SQLite yöneticisi."""
 
     def __init__(self, db_path: str | Path = "photo_cache.db"):
         self.db_path = str(db_path)
@@ -38,6 +38,13 @@ class CacheDatabase:
                     height INTEGER,
                     blur_score REAL,
                     is_raw INTEGER DEFAULT 0,
+                    latitude REAL,
+                    longitude REAL,
+                    country TEXT,
+                    city TEXT,
+                    xmp_rating INTEGER DEFAULT 0,
+                    xmp_label TEXT,
+                    xmp_tags TEXT,
                     clip_embedding BLOB
                 );
 
@@ -55,12 +62,21 @@ class CacheDatabase:
             existing_cols = {
                 row["name"] for row in conn.execute("PRAGMA table_info(files)").fetchall()
             }
-            if "camera_model" not in existing_cols:
-                conn.execute("ALTER TABLE files ADD COLUMN camera_model TEXT;")
-            if "blur_score" not in existing_cols:
-                conn.execute("ALTER TABLE files ADD COLUMN blur_score REAL;")
-            if "is_raw" not in existing_cols:
-                conn.execute("ALTER TABLE files ADD COLUMN is_raw INTEGER DEFAULT 0;")
+            migrations = {
+                "camera_model": "TEXT",
+                "blur_score": "REAL",
+                "is_raw": "INTEGER DEFAULT 0",
+                "latitude": "REAL",
+                "longitude": "REAL",
+                "country": "TEXT",
+                "city": "TEXT",
+                "xmp_rating": "INTEGER DEFAULT 0",
+                "xmp_label": "TEXT",
+                "xmp_tags": "TEXT",
+            }
+            for col_name, col_type in migrations.items():
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE files ADD COLUMN {col_name} {col_type};")
 
     def get_cached_file(self, path: str, size: int, mtime: float) -> Optional[dict]:
         with self._connect() as conn:
@@ -85,6 +101,13 @@ class CacheDatabase:
         height: Optional[int] = None,
         blur_score: Optional[float] = None,
         is_raw: Optional[int] = None,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
+        country: Optional[str] = None,
+        city: Optional[str] = None,
+        xmp_rating: Optional[int] = None,
+        xmp_label: Optional[str] = None,
+        xmp_tags: Optional[str] = None,
         clip_embedding: Optional[np.ndarray] = None,
     ) -> None:
         emb_blob = clip_embedding.astype(np.float32).tobytes() if clip_embedding is not None else None
@@ -94,8 +117,9 @@ class CacheDatabase:
                 INSERT INTO files (
                     path, size, mtime, partial_hash, full_hash,
                     dhash, phash, exif_date, camera_model, width, height,
-                    blur_score, is_raw, clip_embedding
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    blur_score, is_raw, latitude, longitude, country, city,
+                    xmp_rating, xmp_label, xmp_tags, clip_embedding
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(path) DO UPDATE SET
                     size = excluded.size,
                     mtime = excluded.mtime,
@@ -109,6 +133,13 @@ class CacheDatabase:
                     height = COALESCE(excluded.height, files.height),
                     blur_score = COALESCE(excluded.blur_score, files.blur_score),
                     is_raw = COALESCE(excluded.is_raw, files.is_raw),
+                    latitude = COALESCE(excluded.latitude, files.latitude),
+                    longitude = COALESCE(excluded.longitude, files.longitude),
+                    country = COALESCE(excluded.country, files.country),
+                    city = COALESCE(excluded.city, files.city),
+                    xmp_rating = COALESCE(excluded.xmp_rating, files.xmp_rating),
+                    xmp_label = COALESCE(excluded.xmp_label, files.xmp_label),
+                    xmp_tags = COALESCE(excluded.xmp_tags, files.xmp_tags),
                     clip_embedding = COALESCE(excluded.clip_embedding, files.clip_embedding)
                 """,
                 (
@@ -125,6 +156,13 @@ class CacheDatabase:
                     height,
                     blur_score,
                     is_raw,
+                    latitude,
+                    longitude,
+                    country,
+                    city,
+                    xmp_rating,
+                    xmp_label,
+                    xmp_tags,
                     emb_blob,
                 ),
             )

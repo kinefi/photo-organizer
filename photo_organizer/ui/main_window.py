@@ -30,14 +30,15 @@ from PySide6.QtWidgets import (
 )
 from send2trash import send2trash
 
-from photo_organizer_pro.core.ai_similarity import AI_AVAILABLE
-from photo_organizer_pro.core.database import CacheDatabase
-from photo_organizer_pro.core.organizer import FOLDER_SCHEMES, DirectoryOrganizer
-from photo_organizer_pro.core.raw_support import is_raw_file, open_raw_preview_image
-from photo_organizer_pro.core.renamer import BatchRenamer
-from photo_organizer_pro.core.scanner import PhotoScanner
-from photo_organizer_pro.ui.workers import ScanWorker
-from photo_organizer_pro.utils.win_paths import to_extended_path
+from photo_organizer.core.ai_similarity import AI_AVAILABLE
+from photo_organizer.core.database import CacheDatabase
+from photo_organizer.core.organizer import FOLDER_SCHEMES, DirectoryOrganizer
+from photo_organizer.core.raw_support import is_raw_file, open_raw_preview_image
+from photo_organizer.core.renamer import BatchRenamer
+from photo_organizer.core.scanner import PhotoScanner
+from photo_organizer.core.xmp_sidecar import write_xmp_sidecar
+from photo_organizer.ui.workers import ScanWorker
+from photo_organizer.utils.win_paths import to_extended_path
 
 SIMILARITY_PRESETS = {
     "Katı / Seri Çekim (3)": 3,
@@ -46,6 +47,18 @@ SIMILARITY_PRESETS = {
     "Özel": -1,
 }
 
+XMP_RATINGS = {
+    "0 — Derecesiz": 0,
+    "5 ★ — En İyi (Pick)": 5,
+    "4 ★ — Çok İyi": 4,
+    "3 ★ — İyi": 3,
+    "2 ★ — Orta": 2,
+    "1 ★ — Düşük": 1,
+    "-1 ✕ — Reddedildi (Reject)": -1,
+}
+
+XMP_LABELS = ["", "Red", "Yellow", "Green", "Blue", "Purple"]
+
 
 def format_bytes(size: int) -> str:
     for unit in ["B", "KB", "MB", "GB"]:
@@ -53,6 +66,14 @@ def format_bytes(size: int) -> str:
             return f"{size:.1f} {unit}"
         size /= 1024
     return f"{size:.1f} TB"
+
+
+def format_rating_badge(rating: int) -> str:
+    if rating == -1:
+        return "✕ Reject"
+    if rating and rating > 0:
+        return "★" * rating
+    return "-"
 
 
 def load_pixmap_safe(filepath: str, max_size: int = 340) -> QPixmap:
@@ -83,8 +104,10 @@ def load_pixmap_safe(filepath: str, max_size: int = 340) -> QPixmap:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("PhotoOrganizer Pro v0.2.0 — Çift Bulucu, RAW & Klasör Düzenleyici")
-        self.resize(1340, 860)
+        self.setWindowTitle(
+            "PhotoOrganizer Pro v0.3.0 — Çift Bulucu, GPS Konum, XMP & RAW Düzenleyici"
+        )
+        self.resize(1380, 880)
 
         self.db = CacheDatabase()
         self.scanner = PhotoScanner(self.db)
@@ -145,7 +168,7 @@ class MainWindow(QMainWindow):
         top_bar.addWidget(QLabel("Benzerlik:"))
         top_bar.addWidget(self.preset_combo)
         top_bar.addWidget(self.threshold_spin)
-        top_bar.addWidget(QLabel("Bulanıklık Eşiği:"))
+        top_bar.addWidget(QLabel("Bulanıklık:"))
         top_bar.addWidget(self.blur_spin)
         top_bar.addWidget(self.ai_checkbox)
         top_bar.addWidget(self.btn_scan)
@@ -162,6 +185,7 @@ class MainWindow(QMainWindow):
         self._build_duplicates_tab()
         self._build_similar_tab()
         self._build_blurry_tab()
+        self._build_xmp_tab()
         self._build_organize_tab()
         self._build_rename_tab()
 
@@ -192,7 +216,7 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Horizontal)
         self.exact_tree = QTreeWidget()
         self.exact_tree.setHeaderLabels(
-            ["Grup / Dosya Adı", "Boyut", "Çözünürlük", "Netlik", "Tam Yol"]
+            ["Grup / Dosya Adı", "Boyut", "Çözünürlük", "Netlik", "Konum", "Tam Yol"]
         )
         self.exact_tree.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.exact_tree.itemSelectionChanged.connect(
@@ -207,7 +231,7 @@ class MainWindow(QMainWindow):
 
         splitter.addWidget(self.exact_tree)
         splitter.addWidget(compare_scroll)
-        splitter.setSizes([680, 620])
+        splitter.setSizes([700, 640])
         layout.addWidget(splitter)
 
         btn_bar = QHBoxLayout()
@@ -234,7 +258,7 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Horizontal)
         self.similar_tree = QTreeWidget()
         self.similar_tree.setHeaderLabels(
-            ["Benzerlik Grubu / Dosya", "Boyut", "Çözünürlük", "Netlik", "Tam Yol"]
+            ["Benzerlik Grubu / Dosya", "Boyut", "Çözünürlük", "Netlik", "Konum", "Tam Yol"]
         )
         self.similar_tree.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.similar_tree.itemSelectionChanged.connect(
@@ -249,7 +273,7 @@ class MainWindow(QMainWindow):
 
         splitter.addWidget(self.similar_tree)
         splitter.addWidget(compare_scroll)
-        splitter.setSizes([680, 620])
+        splitter.setSizes([700, 640])
         layout.addWidget(splitter)
 
         btn_bar = QHBoxLayout()
@@ -289,12 +313,15 @@ class MainWindow(QMainWindow):
 
         splitter.addWidget(self.blurry_tree)
         splitter.addWidget(preview_scroll)
-        splitter.setSizes([720, 580])
+        splitter.setSizes([720, 620])
         layout.addWidget(splitter)
 
         btn_bar = QHBoxLayout()
         btn_select_all = QPushButton("Tüm Bulanıkları İşaretle")
         btn_select_all.clicked.connect(self._check_all_blurry)
+
+        btn_flag_xmp = QPushButton("İşaretlileri XMP ile Reddet (Reject)")
+        btn_flag_xmp.clicked.connect(self._flag_blurry_as_rejected_xmp)
 
         btn_trash = QPushButton("İşaretli Bulanıkları Geri Dönüşüm Kutusuna Gönder")
         btn_trash.setStyleSheet(
@@ -303,11 +330,52 @@ class MainWindow(QMainWindow):
         btn_trash.clicked.connect(self._trash_checked_blurry)
 
         btn_bar.addWidget(btn_select_all)
+        btn_bar.addWidget(btn_flag_xmp)
         btn_bar.addStretch()
         btn_bar.addWidget(btn_trash)
         layout.addLayout(btn_bar)
 
         self.tabs.addTab(tab, "Bulanık Tespiti (0)")
+
+    def _build_xmp_tab(self) -> None:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        controls = QHBoxLayout()
+        self.xmp_rating_combo = QComboBox()
+        self.xmp_rating_combo.addItems(list(XMP_RATINGS.keys()))
+
+        self.xmp_label_combo = QComboBox()
+        self.xmp_label_combo.addItems(XMP_LABELS)
+
+        self.xmp_tags_input = QLineEdit()
+        self.xmp_tags_input.setPlaceholderText("Virgülle ayrılmış etiketler (ör: Tatil, Portre, Viyana)...")
+
+        btn_write_xmp = QPushButton("Seçili Fotoğraflara XMP Sidecar Yaz")
+        btn_write_xmp.setStyleSheet(
+            "background-color: #1d4ed8; color: white; font-weight: bold; padding: 6px 12px;"
+        )
+        btn_write_xmp.clicked.connect(self._apply_xmp_metadata)
+
+        controls.addWidget(QLabel("Derece:"))
+        controls.addWidget(self.xmp_rating_combo)
+        controls.addWidget(QLabel("Renk Etiketi:"))
+        controls.addWidget(self.xmp_label_combo)
+        controls.addWidget(QLabel("Etiketler:"))
+        controls.addWidget(self.xmp_tags_input, stretch=2)
+        controls.addWidget(btn_write_xmp)
+        layout.addLayout(controls)
+
+        self.xmp_table = QTableWidget(0, 6)
+        self.xmp_table.setHorizontalHeaderLabels(
+            ["Dosya Adı", "GPS Konum", "XMP Derece", "Renk Etiketi", "XMP Etiketler", "Tam Yol"]
+        )
+        self.xmp_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.xmp_table.horizontalHeader().setStretchLastSection(True)
+        self.xmp_table.setSelectionBehavior(QTableWidget.SelectRows)
+        layout.addWidget(self.xmp_table)
+
+        self.tabs.addTab(tab, "XMP Sidecar & Konum Kataloğu")
 
     def _build_organize_tab(self) -> None:
         tab = QWidget()
@@ -365,7 +433,7 @@ class MainWindow(QMainWindow):
         controls = QHBoxLayout()
         self.pattern_input = QLineEdit("{date}_{prefix}_{seq}")
         self.pattern_input.setToolTip(
-            "Kullanılabilir etiketler: {date}, {prefix}, {seq}, {orig}, {camera}"
+            "Kullanılabilir etiketler: {date}, {prefix}, {seq}, {orig}, {camera}, {country}, {city}"
         )
         self.prefix_input = QLineEdit("IMG")
 
@@ -463,10 +531,12 @@ class MainWindow(QMainWindow):
         exact = result.get("exact_duplicates", [])
         similar = result.get("similar_groups", [])
         blurry = result.get("blurry_records", [])
+        all_recs = result.get("all_records", [])
 
         self._populate_tree(self.exact_tree, exact, "Çift Grup")
         self._populate_tree(self.similar_tree, similar, "Benzer Grup")
         self._populate_blurry_tree(blurry)
+        self._populate_xmp_table(all_recs)
 
         self.tabs.setTabText(0, f"Birebir Çiftler ({len(exact)})")
         self.tabs.setTabText(1, f"Benzer Fotoğraflar ({len(similar)})")
@@ -480,16 +550,21 @@ class MainWindow(QMainWindow):
         tree.clear()
         for idx, group in enumerate(groups, start=1):
             group_item = QTreeWidgetItem(
-                tree, [f"{label_prefix} #{idx} ({len(group)} dosya)", "", "", "", ""]
+                tree, [f"{label_prefix} #{idx} ({len(group)} dosya)", "", "", "", "", ""]
             )
             group_item.setExpanded(True)
             for rec in group:
                 p = Path(rec["path"])
                 res_str = f"{rec.get('width', 0)}x{rec.get('height', 0)}"
                 blur_str = f"{rec.get('blur_score', 0.0):.1f}"
+                loc_str = (
+                    f"{rec['country']}/{rec['city']}"
+                    if rec.get("country") and rec["country"] != "UnknownCountry"
+                    else "-"
+                )
                 child = QTreeWidgetItem(
                     group_item,
-                    [p.name, format_bytes(rec["size"]), res_str, blur_str, rec["path"]],
+                    [p.name, format_bytes(rec["size"]), res_str, blur_str, loc_str, rec["path"]],
                 )
                 child.setFlags(child.flags() | Qt.ItemIsUserCheckable)
                 child.setCheckState(0, Qt.Unchecked)
@@ -513,6 +588,29 @@ class MainWindow(QMainWindow):
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(0, Qt.Unchecked)
             item.setData(0, Qt.UserRole, rec)
+
+    def _populate_xmp_table(self, records: list[dict]) -> None:
+        self.xmp_table.setRowCount(len(records))
+        for row, rec in enumerate(records):
+            p = Path(rec["path"])
+            loc = (
+                f"{rec['country']} / {rec['city']}"
+                if rec.get("country") and rec["country"] != "UnknownCountry"
+                else "GPS Yok"
+            )
+            rating_str = format_rating_badge(rec.get("xmp_rating") or 0)
+            label_str = rec.get("xmp_label") or "-"
+            tags_str = rec.get("xmp_tags") or "-"
+
+            name_item = QTableWidgetItem(p.name)
+            name_item.setData(Qt.UserRole, rec)
+
+            self.xmp_table.setItem(row, 0, name_item)
+            self.xmp_table.setItem(row, 1, QTableWidgetItem(loc))
+            self.xmp_table.setItem(row, 2, QTableWidgetItem(rating_str))
+            self.xmp_table.setItem(row, 3, QTableWidgetItem(label_str))
+            self.xmp_table.setItem(row, 4, QTableWidgetItem(tags_str))
+            self.xmp_table.setItem(row, 5, QTableWidgetItem(rec["path"]))
 
     def _update_comparison_view(self, tree: QTreeWidget, layout: QHBoxLayout) -> None:
         while layout.count():
@@ -546,12 +644,18 @@ class MainWindow(QMainWindow):
                 img_label.setText("Önizleme Yüklenemedi")
 
             raw_badge = " [RAW]" if rec.get("is_raw") else ""
+            loc_text = (
+                f"{rec['country']} / {rec['city']}"
+                if rec.get("country") and rec["country"] != "UnknownCountry"
+                else "GPS Yok"
+            )
+            xmp_text = format_rating_badge(rec.get("xmp_rating") or 0)
             info = QLabel(
                 f"<b>{Path(rec['path']).name}{raw_badge}</b><br>"
-                f"Boyut: {format_bytes(rec['size'])}<br>"
-                f"Çözünürlük: {rec.get('width', 0)}x{rec.get('height', 0)}<br>"
+                f"Boyut: {format_bytes(rec['size'])} | {rec.get('width', 0)}x{rec.get('height', 0)}<br>"
                 f"Netlik Skoru: {rec.get('blur_score', 0.0):.1f}<br>"
-                f"Kamera: {rec.get('camera_model') or 'Bilinmiyor'}<br>"
+                f"Konum: {loc_text}<br>"
+                f"Kamera: {rec.get('camera_model') or 'Bilinmiyor'} | XMP: {xmp_text}<br>"
                 f"EXIF: {rec.get('exif_date') or 'Yok'}"
             )
             info.setWordWrap(True)
@@ -602,7 +706,6 @@ class MainWindow(QMainWindow):
                 child.setCheckState(0, Qt.Unchecked if j == 0 else Qt.Checked)
 
     def _auto_check_best_quality(self) -> None:
-        """Gruptaki en keskin (net) ve en yüksek çözünürlüklü kareyi korur, diğerlerini işaretler."""
         for i in range(self.similar_tree.topLevelItemCount()):
             group_item = self.similar_tree.topLevelItem(i)
             best_idx = 0
@@ -622,6 +725,71 @@ class MainWindow(QMainWindow):
         for i in range(self.blurry_tree.topLevelItemCount()):
             self.blurry_tree.topLevelItem(i).setCheckState(0, Qt.Checked)
 
+    def _flag_blurry_as_rejected_xmp(self) -> None:
+        flagged = 0
+        for i in range(self.blurry_tree.topLevelItemCount()):
+            item = self.blurry_tree.topLevelItem(i)
+            if item.checkState(0) == Qt.Checked:
+                rec = item.data(0, Qt.UserRole)
+                write_xmp_sidecar(rec["path"], rating=-1, label="Red", tags=["Blurry"])
+                rec["xmp_rating"] = -1
+                rec["xmp_label"] = "Red"
+                rec["xmp_tags"] = "Blurry"
+                self.db.upsert_file(
+                    path=rec["path"],
+                    size=rec["size"],
+                    mtime=rec["mtime"],
+                    xmp_rating=-1,
+                    xmp_label="Red",
+                    xmp_tags="Blurry",
+                )
+                flagged += 1
+
+        if flagged == 0:
+            QMessageBox.information(self, "Bilgi", "XMP ile işaretlenecek bulanık dosya seçilmedi.")
+            return
+
+        self._populate_xmp_table(self.scan_results.get("all_records", []))
+        self.status_label.setText(f"{flagged} bulanık fotoğrafa .xmp Reject etiketi yazıldı.")
+
+    def _apply_xmp_metadata(self) -> None:
+        selected_rows = {idx.row() for idx in self.xmp_table.selectionModel().selectedRows()}
+        if not selected_rows:
+            QMessageBox.information(self, "Bilgi", "Tablodan en az bir fotoğraf satırı seçin.")
+            return
+
+        rating_val = XMP_RATINGS[self.xmp_rating_combo.currentText()]
+        label_val = self.xmp_label_combo.currentText()
+        tags_list = [t.strip() for t in self.xmp_tags_input.text().split(",") if t.strip()]
+        tags_joined = ",".join(tags_list)
+
+        updated = 0
+        for row in sorted(selected_rows):
+            item = self.xmp_table.item(row, 0)
+            rec = item.data(Qt.UserRole)
+            write_xmp_sidecar(
+                rec["path"],
+                rating=rating_val,
+                label=label_val,
+                tags=tags_list if tags_list else None,
+            )
+            rec["xmp_rating"] = rating_val
+            rec["xmp_label"] = label_val
+            if tags_list:
+                rec["xmp_tags"] = tags_joined
+            self.db.upsert_file(
+                path=rec["path"],
+                size=rec["size"],
+                mtime=rec["mtime"],
+                xmp_rating=rating_val,
+                xmp_label=label_val,
+                xmp_tags=rec.get("xmp_tags"),
+            )
+            updated += 1
+
+        self._populate_xmp_table(self.scan_results.get("all_records", []))
+        self.status_label.setText(f"{updated} dosya için .xmp yan dosyası güncellendi.")
+
     def _trash_checked_items(self, tree: QTreeWidget) -> None:
         to_trash = []
         for i in range(tree.topLevelItemCount()):
@@ -638,7 +806,7 @@ class MainWindow(QMainWindow):
         reply = QMessageBox.question(
             self,
             "Onay",
-            f"{len(to_trash)} adet dosya Windows Geri Dönüşüm Kutusu'na gönderilsin mi?",
+            f"{len(to_trash)} adet dosya Geri Dönüşüm Kutusu'na gönderilsin mi?",
         )
         if reply != QMessageBox.Yes:
             return
@@ -722,7 +890,7 @@ class MainWindow(QMainWindow):
         self.organize_plan = []
         self.organize_table.setRowCount(0)
 
-        msg = f"{count} dosya başarıyla klasörlendi ({mode})."
+        msg = f"{count} dosya/yan dosya başarıyla klasörlendi ({mode})."
         if errors:
             msg += f"\n\nHatalar ({len(errors)}):\n" + "\n".join(errors[:5])
         QMessageBox.information(self, "Sonuç", msg)

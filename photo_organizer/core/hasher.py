@@ -4,14 +4,16 @@ from datetime import datetime
 import imagehash
 from PIL import Image, ImageOps
 
-from photo_organizer_pro.core.blur import compute_sharpness_score
-from photo_organizer_pro.core.raw_support import (
+from photo_organizer.core.blur import compute_sharpness_score
+from photo_organizer.core.geolocation import parse_exif_gps_ifd, reverse_geocode_offline
+from photo_organizer.core.raw_support import (
     RAW_EXTENSIONS,
     _sanitize_model,
     extract_raw_metadata,
     is_raw_file,
     open_raw_preview_image,
 )
+from photo_organizer.core.xmp_sidecar import read_xmp_sidecar
 
 try:
     from pillow_heif import register_heif_opener
@@ -54,10 +56,12 @@ def compute_hashes(filepath: str, chunk_size: int = 4096) -> tuple[str, str]:
 
 def extract_image_features(filepath: str) -> dict:
     """
-    Standart ve RAW görsellerden EXIF tarihi, kamera modeli, çözünürlük,
-    Laplacian netlik skoru, dHash ve pHash değerlerini çıkarır.
+    Standart ve RAW görsellerden EXIF tarihi, kamera modeli, GPS konum (Ülke/Şehir),
+    XMP sidecar verisi, çözünürlük, Laplacian netlik skoru, dHash ve pHash çıkarır.
     """
     raw_flag = is_raw_file(filepath)
+    xmp_meta = read_xmp_sidecar(filepath)
+
     result = {
         "dhash": None,
         "phash": None,
@@ -67,12 +71,24 @@ def extract_image_features(filepath: str) -> dict:
         "height": 0,
         "blur_score": 0.0,
         "is_raw": 1 if raw_flag else 0,
+        "latitude": None,
+        "longitude": None,
+        "country": "UnknownCountry",
+        "city": "UnknownCity",
+        "xmp_rating": xmp_meta["rating"],
+        "xmp_label": xmp_meta["label"],
+        "xmp_tags": ",".join(xmp_meta["tags"]),
     }
 
     if raw_flag:
         raw_meta = extract_raw_metadata(filepath)
         result["exif_date"] = raw_meta["exif_date"]
         result["camera_model"] = raw_meta["camera_model"]
+        result["latitude"] = raw_meta["latitude"]
+        result["longitude"] = raw_meta["longitude"]
+        result["country"], result["city"] = reverse_geocode_offline(
+            raw_meta["latitude"], raw_meta["longitude"]
+        )
         preview_img = open_raw_preview_image(filepath)
         if preview_img is not None:
             try:
@@ -103,6 +119,16 @@ def extract_image_features(filepath: str) -> dict:
                 raw_model = exif_data.get(272)
                 if raw_model and isinstance(raw_model, str):
                     result["camera_model"] = _sanitize_model(raw_model.replace("\x00", ""))
+
+                try:
+                    gps_ifd = exif_data.get_ifd(0x8825)
+                    lat, lon = parse_exif_gps_ifd(gps_ifd)
+                    if lat is not None and lon is not None:
+                        result["latitude"] = lat
+                        result["longitude"] = lon
+                        result["country"], result["city"] = reverse_geocode_offline(lat, lon)
+                except Exception:
+                    pass
 
             transposed = ImageOps.exif_transpose(img)
             result["dhash"] = str(imagehash.dhash(transposed, hash_size=8))

@@ -1108,8 +1108,8 @@ wheels = [
 ]
 
 [[package]]
-name = "photo-organizer-pro"
-version = "0.2.0"
+name = "photo-organizer"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "imagehash" },
@@ -1139,6 +1139,9 @@ dev = [
     { name = "pytest-qt" },
     { name = "ruff" },
 ]
+geo = [
+    { name = "reverse-geocoder" },
+]
 raw = [
     { name = "pyexiftool" },
     { name = "rawpy" },
@@ -1159,13 +1162,14 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0.0" },
     { name = "pytest-qt", marker = "extra == 'dev'", specifier = ">=4.4.0" },
     { name = "rawpy", marker = "extra == 'raw'", specifier = ">=0.19.0" },
+    { name = "reverse-geocoder", marker = "extra == 'geo'", specifier = ">=1.5.1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4.0" },
     { name = "scipy", specifier = ">=1.11.0" },
     { name = "send2trash", specifier = ">=1.8.2" },
     { name = "sentence-transformers", marker = "extra == 'ai'", specifier = ">=2.6.0" },
     { name = "torch", marker = "extra == 'ai'", specifier = ">=2.2.0" },
 ]
-provides-extras = ["raw", "ai", "build", "dev"]
+provides-extras = ["raw", "geo", "ai", "build", "dev"]
 
 [[package]]
 name = "pillow"
@@ -2080,6 +2084,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a1/ae/6edbdc766d80829df672c50898ce2eb8621f446a7c51c23fc1027cf82df2/regex-2026.12.6-cp315-cp315t-win_amd64.whl", hash = "sha256:8db71ea0d33464e9623a3e6127a3385030b2f9c6d1ce4770e47c3389a528d68e", size = 290690, upload-time = "2026-12-06T18:03:26.034Z" },
     { url = "https://files.pythonhosted.org/packages/cf/b7/6188f382e242bc33f52e84d31da6aacebf8ed4bec2ed2136a783765e2b17/regex-2026.12.6-cp315-cp315t-win_arm64.whl", hash = "sha256:cc0a3201f0bfb1ab5082f552d720fb03a617478eb00701703838e756327d0262", size = 291160, upload-time = "2026-12-06T18:03:27.464Z" },
 ]
+
+[[package]]
+name = "reverse-geocoder"
+version = "1.5.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0b/0f/b7d5d4b36553731f11983e19e1813a1059ad0732c5162c01b3220c927d31/reverse_geocoder-1.5.1.tar.gz", hash = "sha256:2a2e781b5f69376d922b78fe8978f1350c84fce0ddb07e02c834ecf98b57c75c", size = 2246559, upload-time = "2016-09-15T16:46:46.277Z" }
 
 [[package]]
 name = "rich"
