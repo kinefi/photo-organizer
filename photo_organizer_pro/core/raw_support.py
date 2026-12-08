@@ -1,0 +1,123 @@
+import io
+import re
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from PIL import Image
+
+try:
+    import rawpy
+
+    RAWPY_AVAILABLE = True
+except ImportError:
+    RAWPY_AVAILABLE = False
+
+try:
+    import exiftool
+
+    EXIFTOOL_AVAILABLE = shutil.which("exiftool") is not None
+except ImportError:
+    EXIFTOOL_AVAILABLE = False
+
+
+RAW_EXTENSIONS = {
+    ".cr2",
+    ".cr3",
+    ".nef",
+    ".nrw",
+    ".arw",
+    ".dng",
+    ".orf",
+    ".rw2",
+    ".raf",
+    ".pef",
+    ".srw",
+}
+
+
+def is_raw_file(filepath: str | Path) -> bool:
+    return Path(filepath).suffix.lower() in RAW_EXTENSIONS
+
+
+def extract_raw_metadata(filepath: str) -> dict:
+    """
+    RAW dosyalarından EXIF tarihini ve kamera modelini çıkarır.
+    Öncelik sırası: PyExifTool -> rawpy -> gömülü JPEG / ikili başlık taraması.
+    """
+    meta = {"exif_date": None, "camera_model": None}
+
+    if EXIFTOOL_AVAILABLE:
+        try:
+            with exiftool.ExifToolHelper() as et:
+                tags = et.get_tags(
+                    filepath,
+                    tags=["EXIF:DateTimeOriginal", "EXIF:CreateDate", "EXIF:Model"],
+                )[0]
+                raw_date = tags.get("EXIF:DateTimeOriginal") or tags.get("EXIF:CreateDate")
+                if raw_date:
+                    dt = datetime.strptime(str(raw_date).strip()[:19], "%Y:%m:%d %H:%M:%S")
+                    meta["exif_date"] = dt.strftime("%Y-%m-%d_%H-%M-%S")
+                model = tags.get("EXIF:Model")
+                if model:
+                    meta["camera_model"] = _sanitize_model(str(model))
+                if meta["exif_date"] or meta["camera_model"]:
+                    return meta
+        except Exception:
+            pass
+
+    try:
+        with open(filepath, "rb") as f:
+            header = f.read(262144)
+        match = re.search(
+            rb"(20\d{2}|19\d{2}):(0[1-9]|1[0-2]):(0[1-9]|[12]\d|3[01]) ([01]\d|2[0-3]):([0-5]\d):([0-5]\d)",
+            header,
+        )
+        if match:
+            raw_str = match.group(0).decode("ascii")
+            dt = datetime.strptime(raw_str, "%Y:%m:%d %H:%M:%S")
+            meta["exif_date"] = dt.strftime("%Y-%m-%d_%H-%M-%S")
+    except Exception:
+        pass
+
+    return meta
+
+
+def open_raw_preview_image(filepath: str) -> Optional[Image.Image]:
+    """
+    RAW dosyasından hızlı gömülü önizleme (JPEG thumb) veya demosaic PIL Image döndürür.
+    """
+    if RAWPY_AVAILABLE:
+        try:
+            with rawpy.imread(filepath) as raw:
+                try:
+                    thumb = raw.extract_thumb()
+                    if thumb.format == rawpy.ThumbFormat.JPEG:
+                        return Image.open(io.BytesIO(thumb.data))
+                except Exception:
+                    pass
+                rgb = raw.postprocess(use_camera_wb=True, half_size=True, no_auto_bright=True)
+                return Image.fromarray(rgb)
+        except Exception:
+            pass
+
+    try:
+        with open(filepath, "rb") as f:
+            data = f.read(8 * 1024 * 1024)
+        start = data.find(b"\xff\xd8\xff", 12)
+        if start != -1:
+            end = data.rfind(b"\xff\xd9")
+            if end > start:
+                img = Image.open(io.BytesIO(data[start : end + 2]))
+                img.load()
+                return img
+    except Exception:
+        pass
+
+    return None
+
+
+def _sanitize_model(model: str) -> str:
+    cleaned = re.sub(r"[^\w\-. ]+", "", model).strip()
+    return re.sub(r"\s+", "_", cleaned) or "UnknownCamera"

@@ -1,5 +1,7 @@
 import sys
+
 from PySide6.QtWidgets import QApplication
+
 from photo_organizer_pro.ui.main_window import MainWindow
 
 

@@ -1,0 +1,103 @@
+name: Build & Release Binaries
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-binaries:
+    name: Build Standalone (${{ matrix.asset_name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset_name: PhotoOrganizerPro-windows-x64.zip
+            bin_name: PhotoOrganizerPro.exe
+          - os: ubuntu-latest
+            asset_name: PhotoOrganizerPro-linux-x64.tar.gz
+            bin_name: PhotoOrganizerPro
+          - os: macos-latest
+            asset_name: PhotoOrganizerPro-macos-universal.tar.gz
+            bin_name: PhotoOrganizerPro
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Qt system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1 libegl1 libxkbcommon0 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.11
+        run: uv python install 3.11
+
+      - name: Install project and PyInstaller
+        run: uv sync --extra build
+
+      - name: Build single-file executable
+        run: |
+          uv run pyinstaller --noconfirm --onefile --windowed \
+            --name "PhotoOrganizerPro" \
+            photo_organizer_pro/main.py
+
+      - name: Package Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/${{ matrix.bin_name }}" -DestinationPath "dist/${{ matrix.asset_name }}"
+
+      - name: Package Unix archive
+        if: runner.os != 'Windows'
+        run: |
+          tar -czvf "dist/${{ matrix.asset_name }}" -C dist "${{ matrix.bin_name }}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}
+          path: dist/${{ matrix.asset_name }}
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-binaries
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Build Python wheel & sdist
+        run: |
+          pip install build
+          python -m build --outdir release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(github.ref, '-') }}
+          files: release-assets/*

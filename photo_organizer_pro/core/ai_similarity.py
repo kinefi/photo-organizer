@@ -1,10 +1,14 @@
 from typing import Optional
+
 import numpy as np
 from PIL import Image, ImageOps
 
+from photo_organizer_pro.core.raw_support import is_raw_file, open_raw_preview_image
+
 try:
-    from sentence_transformers import SentenceTransformer
     import faiss
+    from sentence_transformers import SentenceTransformer
+
     AI_AVAILABLE = True
 except ImportError:
     AI_AVAILABLE = False
@@ -32,6 +36,19 @@ class ClipFaissEngine:
         if not self.load_model():
             return None
         try:
+            if is_raw_file(filepath):
+                preview = open_raw_preview_image(filepath)
+                if preview is None:
+                    return None
+                try:
+                    rgb_img = ImageOps.exif_transpose(preview).convert("RGB")
+                    emb = self.model.encode(
+                        rgb_img, convert_to_numpy=True, normalize_embeddings=True
+                    )
+                    return emb.astype(np.float32)
+                finally:
+                    preview.close()
+
             with Image.open(filepath) as img:
                 rgb_img = ImageOps.exif_transpose(img).convert("RGB")
                 emb = self.model.encode(rgb_img, convert_to_numpy=True, normalize_embeddings=True)

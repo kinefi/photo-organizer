@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "photo-organizer-pro"
-version = "0.1.0"
-description = "A fast, multi-threaded desktop application for deduplicating, grouping similar photos, and batch-renaming image archives."
+version = "0.2.0"
+description = "A fast, multi-threaded desktop application for deduplicating, grouping similar photos, and batch-renaming or organizing image archives."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
@@ -20,6 +20,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+raw = [
+    "PyExifTool>=0.5.6",
+    "rawpy>=0.19.0",
+]
 ai = [
     "sentence-transformers>=2.6.0",
     "faiss-cpu>=1.8.0",
@@ -31,6 +35,9 @@ build = [
 dev = [
     "ruff>=0.4.0",
     "pre-commit>=3.7.0",
+    "pytest>=8.2.0",
+    "pytest-cov>=5.0.0",
+    "pytest-qt>=4.4.0",
 ]
 
 [project.scripts]
@@ -42,3 +49,16 @@ packages = ["photo_organizer_pro"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-v --tb=short"

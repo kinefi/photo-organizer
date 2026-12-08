@@ -1,23 +1,24 @@
 import os
-from pathlib import Path
 from collections import defaultdict
+from pathlib import Path
 from typing import Callable, Optional
-import numpy as np
-import imagehash
 
+import imagehash
+import numpy as np
+
+from photo_organizer_pro.core.ai_similarity import ClipFaissEngine
 from photo_organizer_pro.core.database import CacheDatabase
 from photo_organizer_pro.core.hasher import (
     SUPPORTED_EXTENSIONS,
     compute_hashes,
     extract_image_features,
 )
-from photo_organizer_pro.core.ai_similarity import ClipFaissEngine
-from photo_organizer_pro.utils.win_paths import to_extended_path, from_extended_path
+from photo_organizer_pro.utils.win_paths import from_extended_path, to_extended_path
 
 
 class PhotoScanner:
     """
-    Klasör tarama, SQLite önbellekleme, kesin kopya ve benzerlik analizi orkestratörü.
+    Klasör tarama, SQLite önbellekleme, kesin kopya, bulanıklık ve benzerlik analizi orkestratörü.
     """
 
     def __init__(self, db: CacheDatabase):
@@ -52,6 +53,7 @@ class PhotoScanner:
         similarity_threshold: int = 6,
         use_ai: bool = False,
         ai_threshold: float = 0.92,
+        blur_threshold: float = 45.0,
         progress_cb: Optional[Callable[[int, int, str], None]] = None,
     ) -> dict:
         self._cancel_requested = False
@@ -73,7 +75,7 @@ class PhotoScanner:
                 progress_cb(idx, total, f"İndeksleniyor: {Path(clean_path).name}")
 
             cached = self.db.get_cached_file(clean_path, stat.st_size, stat.st_mtime)
-            if cached and cached.get("dhash"):
+            if cached and cached.get("dhash") is not None and cached.get("blur_score") is not None:
                 record = cached
             else:
                 feats = extract_image_features(ext_path)
@@ -84,8 +86,11 @@ class PhotoScanner:
                     dhash=feats["dhash"],
                     phash=feats["phash"],
                     exif_date=feats["exif_date"],
+                    camera_model=feats["camera_model"],
                     width=feats["width"],
                     height=feats["height"],
+                    blur_score=feats["blur_score"],
+                    is_raw=feats["is_raw"],
                 )
                 record = self.db.get_cached_file(clean_path, stat.st_size, stat.st_mtime)
 
@@ -96,7 +101,7 @@ class PhotoScanner:
         exact_groups = defaultdict(list)
         representative_records = []
 
-        for size, recs in size_groups.items():
+        for _size, recs in size_groups.items():
             if len(recs) == 1:
                 representative_records.append(recs[0])
                 continue
@@ -118,7 +123,7 @@ class PhotoScanner:
                     r["full_hash"] = f_hash
                 partial_groups[p_hash].append(r)
 
-            for p_hash, p_recs in partial_groups.items():
+            for _p_hash, p_recs in partial_groups.items():
                 if len(p_recs) == 1:
                     representative_records.append(p_recs[0])
                 else:
@@ -135,7 +140,9 @@ class PhotoScanner:
             ai_items = []
             for idx, r in enumerate(representative_records, start=1):
                 if progress_cb and idx % 5 == 0:
-                    progress_cb(idx, len(representative_records), "AI CLIP vektörleri hesaplanıyor...")
+                    progress_cb(
+                        idx, len(representative_records), "AI CLIP vektörleri hesaplanıyor..."
+                    )
                 emb_blob = r.get("clip_embedding")
                 if emb_blob:
                     emb = np.frombuffer(emb_blob, dtype=np.float32)
@@ -151,7 +158,9 @@ class PhotoScanner:
                 if emb is not None:
                     ai_items.append((r["path"], emb))
 
-            raw_ai_groups = self.ai_engine.find_similar_groups(ai_items, cosine_threshold=ai_threshold)
+            raw_ai_groups = self.ai_engine.find_similar_groups(
+                ai_items, cosine_threshold=ai_threshold
+            )
             for g in raw_ai_groups:
                 similar_groups.append([all_records[p] for p in g])
         else:
@@ -179,10 +188,18 @@ class PhotoScanner:
                 if len(group) > 1:
                     similar_groups.append(group)
 
+        blurry_records = [
+            r
+            for r in all_records.values()
+            if (r.get("blur_score") or 0.0) > 0.0 and (r.get("blur_score") or 0.0) < blur_threshold
+        ]
+        blurry_records.sort(key=lambda r: r.get("blur_score") or 0.0)
+
         return {
             "cancelled": False,
             "total_scanned": total,
             "all_records": list(all_records.values()),
             "exact_duplicates": list(exact_groups.values()),
             "similar_groups": similar_groups,
+            "blurry_records": blurry_records,
         }

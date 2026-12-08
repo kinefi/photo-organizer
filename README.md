@@ -4,31 +4,31 @@
 
 # PhotoOrganizer Pro
 
-A fast, multi-threaded desktop application for deduplicating, grouping visually similar photos, and batch-renaming image archives. It runs completely offline on Windows, Linux, and macOS, keeping all image analysis and metadata processing local on your machine.
+A fast, multi-threaded desktop application for deduplicating, grouping visually similar photos, detecting blurry shots, and batch-renaming or organizing image archives. It runs completely offline on Windows, Linux, and macOS, keeping all image analysis and metadata processing local on your machine.
 
 ## Desktop Application
 
-Built with PySide6 (Qt 6), SQLite, and Pillow, PhotoOrganizer Pro combines cryptographic hashing, perceptual hashing, and optional CLIP/FAISS vector search to clean and organize large photo libraries without freezing the UI.
+Built with PySide6 (Qt 6), SQLite, and Pillow, PhotoOrganizer Pro combines cryptographic hashing, perceptual hashing, Laplacian blur scoring, and optional CLIP/FAISS vector search to clean and organize large photo libraries—including RAW camera files—without freezing the UI.
 
 ### Features
 
 - Detect exact duplicate files using a two-stage pipeline (file size matching, 4 KB partial `BLAKE2b`, and full `BLAKE2b` hashing).
-- Group visually similar photos (burst shots, resized copies, minor edits) via `dHash` and `pHash` Hamming distances.
+- Group visually similar photos (burst shots, resized copies, minor edits) via `dHash` and `pHash` Hamming distances with quick presets (*Strict*, *Balanced*, *Loose*, *Custom*).
 - Optionally enable AI semantic similarity using `CLIP` (`clip-ViT-B-32`) embeddings and `FAISS` vector indexing.
-- Compare duplicate and similar photo groups side by side with resolution, file size, and EXIF timestamp metadata.
-- Auto-select duplicates with one click while preserving the original or highest-resolution image.
+- Measure image sharpness via Laplacian variance (`blur_score`) and automatically keep the sharpest, highest-resolution shot in burst groups.
+- Index and preview camera **RAW** formats (`.cr2`, `.cr3`, `.nef`, `.arw`, `.dng`, `.orf`, `.rw2`, `.raf`, `.pef`, `.srw`) via `ExifTool` / `rawpy` or built-in binary TIFF/EXIF header fallback.
+- Organize photos into chronological directory trees (`YYYY/MM`, `YYYY/MM/DD`, `YYYY/YYYY-MM-DD`, or `YYYY/CameraModel`) in **Move** or **Copy** mode with dry-run preview and **Undo**.
+- Batch-rename photos chronologically using customizable EXIF templates (`{date}`, `{prefix}`, `{seq}`, `{orig}`) with burst-mode collision protection and single-click **Undo**.
 - Move unwanted files safely to the OS Recycle Bin / Trash via `send2trash`.
-- Batch-rename photos chronologically using customizable EXIF templates (`{date}`, `{prefix}`, `{seq}`, `{orig}`) with burst-mode collision protection.
-- Preview all rename operations in a dry-run table and revert the last batch with single-click **Undo**.
-- Cache hashes, EXIF dates, and embeddings in a WAL-enabled SQLite database for near-instant subsequent scans.
+- Cache hashes, EXIF dates, camera models, sharpness scores, and embeddings in a WAL-enabled SQLite database for near-instant subsequent scans.
 - Handle Windows `MAX_PATH` (>260 characters) and UNC network paths seamlessly (`\\?\`).
-- Support standard formats (`.jpg`, `.png`, `.webp`, `.bmp`, `.tiff`) as well as Apple `.heic`/`.heif` via `pillow-heif`.
 
 ### Libraries & Technologies
 
 - **Package manager & build backend:** `uv` + `hatchling` (`pyproject.toml`)
 - **UI framework:** PySide6 (Qt 6) with `QThreadPool` / `QRunnable` background workers
-- **Image & Hash processing:** `Pillow`, `pillow-heif`, `ImageHash`, `numpy`, `scipy`
+- **Image, Blur & Hash processing:** `Pillow`, `pillow-heif`, `ImageHash`, `numpy`, `scipy`
+- **Optional RAW support:** `PyExifTool` (requires `exiftool` binary) and `rawpy`
 - **Optional AI vector search:** `sentence-transformers` (CLIP) and `faiss-cpu`
 - **Caching & Undo history:** Built-in `sqlite3` (WAL mode)
 - **Safe deletion:** `send2trash`
@@ -39,7 +39,7 @@ PhotoOrganizer Pro runs natively on **Windows**, **GNU/Linux**, and **macOS**.
 
 #### Windows
 
-No external system packages are required on Windows 10/11. Clone or extract the repository and install dependencies using `uv` (or `pip install -e .`).
+No external system packages are required on Windows 10/11. Clone or extract the repository and install dependencies using `uv`.
 
 #### Linux system dependencies (Ubuntu/Debian, X11)
 
@@ -60,10 +60,17 @@ Using `uv` to manage the virtual environment and dependencies from `pyproject.to
 uv sync
 ```
 
-To include optional AI (`CLIP` + `FAISS`) similarity dependencies:
+Optional extras can be combined as needed:
 
 ```bash
+# RAW camera decoding & ExifTool wrapper:
+uv sync --extra raw
+
+# AI semantic similarity (CLIP + FAISS):
 uv sync --extra ai
+
+# Install all optional features:
+uv sync --all-extras
 ```
 
 ### Running the desktop application
@@ -71,16 +78,28 @@ uv sync --extra ai
 - **Standard:** `uv run photo-organizer`
 - **Development:** `uv run python -m photo_organizer_pro.main`
 
-### Development
+### Development, Testing & CI/CD
 
-This project uses `ruff` for linting and formatting via `pre-commit`.
+This project uses `ruff` for linting/formatting and `pytest` for unit & integration testing.
 
-- **Install dev dependencies & hooks:**
+- **Install dev dependencies & git hooks:**
   ```bash
   uv sync --extra dev
   uv run pre-commit install
   ```
-- **Run linter manually:** `uv run ruff check .`
+- **Run linter & formatter checks:**
+  ```bash
+  uv run ruff check .
+  uv run ruff format --check .
+  ```
+- **Run test suite:**
+  ```bash
+  uv run pytest
+  ```
+- **GitHub Actions Workflows (`.github/workflows/`):**
+  - `ci.yml`: Runs Ruff lint/format checks and `pytest` across Ubuntu, Windows, and macOS on Python 3.11 & 3.12.
+  - `codeql.yml`: Runs weekly and per-PR CodeQL security & code-quality static analysis.
+  - `release.yml`: Builds standalone PyInstaller archives for Windows, Linux, and macOS plus Python wheels on version tags (`v*.*.*`).
 
 ### Standalone build (Windows / Linux / macOS)
 
